@@ -22,6 +22,18 @@ Fetch daily bars for one or more stocks:
 uv run main-wave fetch daily --symbol 600519 --symbol 000001 --start 20240101
 ```
 
+Fetch daily bars for the full main-board universe:
+
+```bash
+uv run main-wave fetch main-board-daily --start 20240101 --no-proxy
+```
+
+For a quick smoke test, fetch only the first few main-board symbols:
+
+```bash
+uv run main-wave fetch main-board-daily --start 20240101 --limit 20 --no-proxy
+```
+
 By default data is cached under `data/cache/akshare/` as Parquet files and exported under `data/raw/`.
 
 If your local proxy breaks Eastmoney/AkShare access, bypass proxy environment variables:
@@ -38,6 +50,21 @@ Open and run `notebooks/a_share_visualization.ipynb`. It loads the newest Parque
 - daily return distribution
 - normalized multi-stock performance comparison
 - spot quote top movers and top amount tables
+
+For the main-wave workflow, open and run `notebooks/main_wave_candidates.ipynb`.
+
+You can also write candidates to CSV:
+
+```bash
+uv run main-wave select main-wave --top 50
+```
+
+End-to-end main-board main-wave workflow:
+
+```bash
+uv run main-wave fetch main-board-daily --start 20240101 --no-proxy
+uv run main-wave select main-wave --top 50
+```
 
 ## Output Schema
 

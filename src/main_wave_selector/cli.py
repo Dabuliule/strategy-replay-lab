@@ -7,14 +7,19 @@ from typing import Annotated
 import pandas as pd
 import typer
 from rich.console import Console
+from rich.table import Table
 
 from main_wave_selector.data.cache import ParquetCache
 from main_wave_selector.data.provider import AkShareProvider
 from main_wave_selector.data.repository import MarketDataRepository
+from main_wave_selector.selection.main_wave import MainWaveConfig, select_main_wave
+from main_wave_selector.selection.universe import filter_main_board
 
 app = typer.Typer(help="A-share main-wave selector toolkit.")
 fetch_app = typer.Typer(help="Fetch A-share market data.")
+select_app = typer.Typer(help="Select A-share candidates.")
 app.add_typer(fetch_app, name="fetch")
+app.add_typer(select_app, name="select")
 console = Console()
 
 
@@ -61,6 +66,102 @@ def fetch_daily(
     console.print(f"Fetched {len(frame)} daily rows for {len(symbols)} symbols -> {output_path}")
 
 
+@fetch_app.command("main-board-daily")
+def fetch_main_board_daily(
+    start: Annotated[str | None, typer.Option("--start", help="YYYYMMDD")] = None,
+    end: Annotated[str | None, typer.Option("--end", help="YYYYMMDD")] = None,
+    adjust: Annotated[str, typer.Option("--adjust", help="qfq, hfq, or none")] = "qfq",
+    output_dir: Annotated[Path, typer.Option("--output-dir")] = Path("data/raw"),
+    spot_file: Annotated[Path | None, typer.Option("--spot-file")] = None,
+    limit: Annotated[int | None, typer.Option("--limit", help="Fetch first N symbols for smoke tests")] = None,
+    refresh_cache: Annotated[bool, typer.Option("--refresh-cache")] = False,
+    no_cache: Annotated[bool, typer.Option("--no-cache")] = False,
+    no_proxy: Annotated[bool, typer.Option("--no-proxy")] = False,
+) -> None:
+    """Fetch daily bars for all currently listed main-board A-share stocks."""
+    end_date = end or date.today().strftime("%Y%m%d")
+    start_date = start or (date.today() - timedelta(days=365)).strftime("%Y%m%d")
+    if adjust not in {"qfq", "hfq", "none"}:
+        raise typer.BadParameter("--adjust must be one of: qfq, hfq, none")
+
+    repository = _repository(refresh_cache=refresh_cache, no_cache=no_cache, no_proxy=no_proxy)
+    spot = pd.read_parquet(spot_file) if spot_file else repository.get_a_share_spot(date.today())
+    main_board = filter_main_board(spot).sort_values("symbol").reset_index(drop=True)
+    if limit is not None:
+        main_board = main_board.head(limit)
+    symbols = main_board["symbol"].tolist()
+    if not symbols:
+        raise typer.BadParameter("No main-board symbols found from spot data.")
+
+    frames: list[pd.DataFrame] = []
+    failures: list[tuple[str, str]] = []
+    with console.status(f"Fetching daily bars for {len(symbols)} main-board symbols..."):
+        for index, symbol in enumerate(symbols, start=1):
+            try:
+                bars = repository.get_daily_bars(symbol, start_date, end_date, adjust)
+                if "name" not in bars.columns and "name" in main_board.columns:
+                    name = main_board.loc[main_board["symbol"] == symbol, "name"].iloc[0]
+                    bars["name"] = name
+                frames.append(bars)
+            except Exception as exc:
+                failures.append((symbol, str(exc)))
+            if index % 100 == 0:
+                console.print(f"Fetched {index}/{len(symbols)} symbols, failures={len(failures)}")
+
+    if not frames:
+        raise RuntimeError("No daily data was fetched.")
+
+    frame = pd.concat(frames, ignore_index=True)
+    output_path = output_dir / "daily" / adjust / f"main_board_{start_date}_{end_date}.parquet"
+    _write_parquet(output_path, frame)
+    spot_output_path = output_dir / "spot" / f"{date.today().isoformat()}_main_board.parquet"
+    _write_parquet(spot_output_path, main_board)
+    console.print(f"Fetched {len(frame)} daily rows for {len(frames)} symbols -> {output_path}")
+    console.print(f"Main-board universe: {len(main_board)} symbols -> {spot_output_path}")
+    if failures:
+        failure_path = output_dir / "daily" / adjust / f"main_board_{start_date}_{end_date}_failures.csv"
+        pd.DataFrame(failures, columns=["symbol", "error"]).to_csv(failure_path, index=False)
+        console.print(f"[yellow]Failed {len(failures)} symbols[/yellow] -> {failure_path}")
+
+
+@select_app.command("main-wave")
+def select_main_wave_command(
+    daily_file: Annotated[Path | None, typer.Option("--daily-file")] = None,
+    spot_file: Annotated[Path | None, typer.Option("--spot-file")] = None,
+    output: Annotated[Path, typer.Option("--output")] = Path("reports/candidates/main_wave.csv"),
+    top: Annotated[int, typer.Option("--top")] = 50,
+    min_return_20d: Annotated[float, typer.Option("--min-return-20d")] = 10.0,
+    min_return_60d: Annotated[float, typer.Option("--min-return-60d")] = 15.0,
+    min_close_to_high_120: Annotated[float, typer.Option("--min-close-to-high-120")] = 0.9,
+    min_avg_amount_20d: Annotated[float, typer.Option("--min-avg-amount-20d")] = 0.0,
+) -> None:
+    """Select main-board stocks that look like main-wave candidates."""
+    daily_path = daily_file or _latest_file("data/raw/daily/**/*.parquet")
+    daily = pd.read_parquet(daily_path)
+    spot = None
+    if spot_file is not None:
+        spot = pd.read_parquet(spot_file)
+    else:
+        try:
+            spot = pd.read_parquet(_latest_file("data/raw/spot/*.parquet"))
+        except FileNotFoundError:
+            spot = None
+
+    config = MainWaveConfig(
+        min_return_20d=min_return_20d,
+        min_return_60d=min_return_60d,
+        min_close_to_high_120=min_close_to_high_120,
+        min_avg_amount_20d=min_avg_amount_20d,
+    )
+    candidates = select_main_wave(daily, spot=spot, config=config).head(top)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    candidates.to_csv(output, index=False)
+
+    console.print(f"Daily data: {daily_path}")
+    console.print(f"Selected {len(candidates)} candidates -> {output}")
+    _print_candidates(candidates)
+
+
 def _repository(refresh_cache: bool, no_cache: bool, no_proxy: bool) -> MarketDataRepository:
     return MarketDataRepository(
         provider=AkShareProvider(use_env_proxy=not no_proxy),
@@ -73,6 +174,38 @@ def _repository(refresh_cache: bool, no_cache: bool, no_proxy: bool) -> MarketDa
 def _write_parquet(path: Path, frame: pd.DataFrame) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     frame.to_parquet(path, index=False)
+
+
+def _latest_file(pattern: str) -> Path:
+    files = sorted(Path().glob(pattern), key=lambda path: path.stat().st_mtime, reverse=True)
+    if not files:
+        raise FileNotFoundError(f"No files found for pattern: {pattern}")
+    return files[0]
+
+
+def _print_candidates(candidates: pd.DataFrame) -> None:
+    table = Table(show_header=True, header_style="bold")
+    for column in ["symbol", "name", "close", "score", "return_20d", "return_60d", "close_to_high_120"]:
+        table.add_column(column)
+    for _, row in candidates.head(20).iterrows():
+        table.add_row(
+            str(row.get("symbol", "")),
+            str(row.get("name", "")) if pd.notna(row.get("name", "")) else "",
+            _fmt(row.get("close")),
+            _fmt(row.get("score")),
+            _fmt(row.get("return_20d")),
+            _fmt(row.get("return_60d")),
+            _fmt(row.get("close_to_high_120")),
+        )
+    console.print(table)
+
+
+def _fmt(value: object) -> str:
+    if pd.isna(value):
+        return ""
+    if isinstance(value, float):
+        return f"{value:.2f}"
+    return str(value)
 
 
 if __name__ == "__main__":
