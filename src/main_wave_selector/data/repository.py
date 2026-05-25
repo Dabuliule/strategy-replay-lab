@@ -46,16 +46,37 @@ class MarketDataRepository:
         adjust: str = "qfq",
     ) -> pd.DataFrame:
         code = normalize_symbol(symbol)
-        cache_key = Path("daily") / adjust / f"{code}_{start_date}_{end_date}.parquet"
+        requested_start = pd.to_datetime(start_date, format="%Y%m%d")
+        requested_end = pd.to_datetime(end_date, format="%Y%m%d")
+        cache_key = Path("daily") / adjust / f"{code}.parquet"
         cached = self._read_cache(cache_key)
-        if cached is not None:
-            return cached
 
-        raw = self.provider.get_daily_bars(code, start_date, end_date, adjust)
-        normalized = self.normalizer.normalize_daily(raw, code)
-        self._validate(normalized, required={"date", "symbol", "open", "close", "high", "low"}, dataset=f"daily {code}")
-        self._write_cache(cache_key, normalized)
-        return normalized
+        if cached is None:
+            fetched = self._fetch_daily_bars(code, start_date, end_date, adjust)
+            self._write_cache(cache_key, fetched)
+            return self._slice_daily(fetched, requested_start, requested_end)
+
+        cached = self._prepare_cached_daily(cached, code)
+        pieces = [cached]
+        cache_start = pd.to_datetime(cached["date"], errors="coerce").min()
+        cache_end = pd.to_datetime(cached["date"], errors="coerce").max()
+
+        if pd.isna(cache_start) or pd.isna(cache_end):
+            fetched = self._fetch_daily_bars(code, start_date, end_date, adjust)
+            self._write_cache(cache_key, fetched)
+            return self._slice_daily(fetched, requested_start, requested_end)
+
+        if requested_start < cache_start:
+            before_end = (cache_start - pd.Timedelta(days=1)).strftime("%Y%m%d")
+            pieces.append(self._fetch_daily_bars(code, start_date, before_end, adjust))
+
+        if requested_end > cache_end:
+            after_start = (cache_end + pd.Timedelta(days=1)).strftime("%Y%m%d")
+            pieces.append(self._fetch_daily_bars(code, after_start, end_date, adjust))
+
+        merged = self._merge_daily(pieces)
+        self._write_cache(cache_key, merged)
+        return self._slice_daily(merged, requested_start, requested_end)
 
     def _read_cache(self, key: Path) -> pd.DataFrame | None:
         if not self.cache_enabled or self.refresh_cache:
@@ -65,6 +86,34 @@ class MarketDataRepository:
     def _write_cache(self, key: Path, frame: pd.DataFrame) -> None:
         if self.cache_enabled:
             self.cache.write(key, frame)
+
+    def _fetch_daily_bars(self, code: str, start_date: str, end_date: str, adjust: str) -> pd.DataFrame:
+        raw = self.provider.get_daily_bars(code, start_date, end_date, adjust)
+        normalized = self.normalizer.normalize_daily(raw, code)
+        self._validate(normalized, required={"date", "symbol", "open", "close", "high", "low"}, dataset=f"daily {code}")
+        return normalized
+
+    @staticmethod
+    def _prepare_cached_daily(frame: pd.DataFrame, code: str) -> pd.DataFrame:
+        prepared = frame.copy()
+        prepared["date"] = pd.to_datetime(prepared["date"], errors="coerce").dt.date
+        prepared["symbol"] = code
+        return prepared
+
+    @staticmethod
+    def _merge_daily(frames: list[pd.DataFrame]) -> pd.DataFrame:
+        merged = pd.concat([frame for frame in frames if not frame.empty], ignore_index=True)
+        merged["date"] = pd.to_datetime(merged["date"], errors="coerce")
+        merged = merged.dropna(subset=["date"])
+        merged = merged.sort_values(["symbol", "date"]).drop_duplicates(["symbol", "date"], keep="last")
+        merged["date"] = merged["date"].dt.date
+        return merged.reset_index(drop=True)
+
+    @staticmethod
+    def _slice_daily(frame: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        sliced = frame.copy()
+        dates = pd.to_datetime(sliced["date"], errors="coerce")
+        return sliced[(dates >= start) & (dates <= end)].reset_index(drop=True)
 
     @staticmethod
     def _validate(frame: pd.DataFrame, required: set[str], dataset: str) -> None:

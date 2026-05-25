@@ -28,6 +28,9 @@ Fetch daily bars for the full main-board universe:
 uv run main-wave fetch main-board-daily --start 20240101 --no-proxy
 ```
 
+Daily bars are cached incrementally under `data/cache/akshare/daily/{adjust}/{symbol}.parquet`.
+After the first full fetch, later runs only request missing dates per symbol and then rebuild the merged output file.
+
 For a quick smoke test, fetch only the first few main-board symbols:
 
 ```bash
