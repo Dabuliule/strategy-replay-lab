@@ -20,16 +20,20 @@ _PROXY_KEYS = [
 _PROXY_LOCK = threading.RLock()
 _PROXY_DISABLE_DEPTH = 0
 _PROXY_ORIGINAL: dict[str, str | None] | None = None
+_AKSHARE_PROGRESS_LOCK = threading.RLock()
+_AKSHARE_PROGRESS_DISABLE_DEPTH = 0
+_AKSHARE_PROGRESS_ORIGINALS: list[tuple[dict[str, object], object]] = []
 
 
 class AkShareProvider:
-    def __init__(self, use_env_proxy: bool = True) -> None:
+    def __init__(self, use_env_proxy: bool = True, show_progress: bool = False) -> None:
         self.use_env_proxy = use_env_proxy
+        self.show_progress = show_progress
 
     def get_a_share_spot(self) -> pd.DataFrame:
         import akshare as ak
 
-        with _proxy_env(self.use_env_proxy):
+        with _proxy_env(self.use_env_proxy), _akshare_progress(self.show_progress):
             try:
                 return ak.stock_zh_a_spot_em()
             except Exception:
@@ -45,7 +49,7 @@ class AkShareProvider:
         import akshare as ak
 
         ak_adjust = "" if adjust == "none" else adjust
-        with _proxy_env(self.use_env_proxy):
+        with _proxy_env(self.use_env_proxy), _akshare_progress(self.show_progress):
             try:
                 return ak.stock_zh_a_hist(
                     symbol=normalize_symbol(symbol),
@@ -61,6 +65,48 @@ class AkShareProvider:
                     end_date=end_date,
                     adjust=ak_adjust,
                 )
+
+
+@contextmanager
+def _akshare_progress(enabled: bool) -> Iterator[None]:
+    global _AKSHARE_PROGRESS_DISABLE_DEPTH, _AKSHARE_PROGRESS_ORIGINALS
+
+    if enabled:
+        yield
+        return
+
+    with _AKSHARE_PROGRESS_LOCK:
+        if _AKSHARE_PROGRESS_DISABLE_DEPTH == 0:
+            _AKSHARE_PROGRESS_ORIGINALS = []
+            for globals_ in _akshare_progress_globals():
+                original = globals_.get("get_tqdm")
+                if original is not None:
+                    _AKSHARE_PROGRESS_ORIGINALS.append((globals_, original))
+                    globals_["get_tqdm"] = _disabled_tqdm_factory
+        _AKSHARE_PROGRESS_DISABLE_DEPTH += 1
+
+    try:
+        yield
+    finally:
+        with _AKSHARE_PROGRESS_LOCK:
+            _AKSHARE_PROGRESS_DISABLE_DEPTH -= 1
+            if _AKSHARE_PROGRESS_DISABLE_DEPTH == 0:
+                for globals_, original in _AKSHARE_PROGRESS_ORIGINALS:
+                    globals_["get_tqdm"] = original
+                _AKSHARE_PROGRESS_ORIGINALS = []
+
+
+def _akshare_progress_globals() -> list[dict[str, object]]:
+    import akshare as ak
+
+    targets = [
+        getattr(ak, "stock_zh_a_hist_tx", None),
+    ]
+    return [target.__globals__ for target in targets if hasattr(target, "__globals__")]
+
+
+def _disabled_tqdm_factory(*_args: object, **_kwargs: object):
+    return lambda iterable, *args, **kwargs: iterable
 
 
 @contextmanager
