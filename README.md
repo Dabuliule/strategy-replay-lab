@@ -22,10 +22,22 @@ uv run main-wave fetch spot
 uv run main-wave fetch daily --symbol 600519 --symbol 000001 --start 20240101
 ```
 
+日线数据支持并行拉取，默认最多使用 8 个 worker，也可以手动指定：
+
+```bash
+uv run main-wave fetch daily --symbol 600519 --symbol 000001 --start 20240101 --workers 4
+```
+
 获取全部主板股票的日线数据：
 
 ```bash
 uv run main-wave fetch main-board-daily --start 20240101 --no-proxy
+```
+
+主板全量日线同样支持并行拉取：
+
+```bash
+uv run main-wave fetch main-board-daily --start 20240101 --workers 8 --no-proxy
 ```
 
 如需快速冒烟测试，只获取前几个主板股票：

@@ -1,10 +1,25 @@
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 import pandas as pd
+
+_PROXY_KEYS = [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+]
+_PROXY_LOCK = threading.RLock()
+_PROXY_DISABLE_DEPTH = 0
+_PROXY_ORIGINAL: dict[str, str | None] | None = None
 
 
 class AkShareProvider:
@@ -50,33 +65,33 @@ class AkShareProvider:
 
 @contextmanager
 def _proxy_env(use_env_proxy: bool) -> Iterator[None]:
+    global _PROXY_DISABLE_DEPTH, _PROXY_ORIGINAL
+
     if use_env_proxy:
         yield
         return
 
-    proxy_keys = [
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "NO_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-        "no_proxy",
-    ]
-    original = {key: os.environ.get(key) for key in proxy_keys}
+    with _PROXY_LOCK:
+        if _PROXY_DISABLE_DEPTH == 0:
+            _PROXY_ORIGINAL = {key: os.environ.get(key) for key in _PROXY_KEYS}
+            for key in _PROXY_KEYS:
+                os.environ.pop(key, None)
+            os.environ["NO_PROXY"] = "*"
+            os.environ["no_proxy"] = "*"
+        _PROXY_DISABLE_DEPTH += 1
+
     try:
-        for key in proxy_keys:
-            os.environ.pop(key, None)
-        os.environ["NO_PROXY"] = "*"
-        os.environ["no_proxy"] = "*"
         yield
     finally:
-        for key in proxy_keys:
-            if original[key] is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = original[key]
+        with _PROXY_LOCK:
+            _PROXY_DISABLE_DEPTH -= 1
+            if _PROXY_DISABLE_DEPTH == 0 and _PROXY_ORIGINAL is not None:
+                for key in _PROXY_KEYS:
+                    if _PROXY_ORIGINAL[key] is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = _PROXY_ORIGINAL[key]
+                _PROXY_ORIGINAL = None
 
 
 def normalize_symbol(symbol: str) -> str:

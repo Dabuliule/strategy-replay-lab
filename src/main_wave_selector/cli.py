@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated
@@ -21,6 +23,7 @@ select_app = typer.Typer(help="Select A-share candidates.")
 app.add_typer(fetch_app, name="fetch")
 app.add_typer(select_app, name="select")
 console = Console()
+DEFAULT_FETCH_WORKERS = min(8, os.cpu_count() or 4)
 
 
 @fetch_app.command("spot")
@@ -49,6 +52,7 @@ def fetch_daily(
     refresh_cache: Annotated[bool, typer.Option("--refresh-cache")] = False,
     no_cache: Annotated[bool, typer.Option("--no-cache")] = False,
     no_proxy: Annotated[bool, typer.Option("--no-proxy")] = False,
+    workers: Annotated[int, typer.Option("--workers", "-w", help="Concurrent daily fetch workers")] = DEFAULT_FETCH_WORKERS,
 ) -> None:
     """Fetch daily bars for one or more A-share symbols."""
     if not symbols:
@@ -59,11 +63,21 @@ def fetch_daily(
         raise typer.BadParameter("--adjust must be one of: qfq, hfq, none")
 
     repository = _repository(refresh_cache=refresh_cache, no_cache=no_cache, no_proxy=no_proxy)
-    frames = [repository.get_daily_bars(symbol, start_date, end_date, adjust) for symbol in symbols]
+    frames, failures = _fetch_daily_frames(
+        repository=repository,
+        symbols=symbols,
+        start_date=start_date,
+        end_date=end_date,
+        adjust=adjust,
+        workers=workers,
+    )
+    if failures:
+        failed_symbols = ", ".join(symbol for symbol, _ in failures)
+        raise RuntimeError(f"Failed to fetch daily bars for: {failed_symbols}")
     frame = pd.concat(frames, ignore_index=True)
     output_path = output_dir / "daily" / adjust / f"{start_date}_{end_date}.parquet"
     _write_parquet(output_path, frame)
-    console.print(f"Fetched {len(frame)} daily rows for {len(symbols)} symbols -> {output_path}")
+    console.print(f"Fetched {len(frame)} daily rows for {len(symbols)} symbols with {min(workers, len(symbols))} workers -> {output_path}")
 
 
 @fetch_app.command("main-board-daily")
@@ -77,6 +91,7 @@ def fetch_main_board_daily(
     refresh_cache: Annotated[bool, typer.Option("--refresh-cache")] = False,
     no_cache: Annotated[bool, typer.Option("--no-cache")] = False,
     no_proxy: Annotated[bool, typer.Option("--no-proxy")] = False,
+    workers: Annotated[int, typer.Option("--workers", "-w", help="Concurrent daily fetch workers")] = DEFAULT_FETCH_WORKERS,
 ) -> None:
     """Fetch daily bars for all currently listed main-board A-share stocks."""
     end_date = end or date.today().strftime("%Y%m%d")
@@ -93,20 +108,19 @@ def fetch_main_board_daily(
     if not symbols:
         raise typer.BadParameter("No main-board symbols found from spot data.")
 
-    frames: list[pd.DataFrame] = []
-    failures: list[tuple[str, str]] = []
-    with console.status(f"Fetching daily bars for {len(symbols)} main-board symbols..."):
-        for index, symbol in enumerate(symbols, start=1):
-            try:
-                bars = repository.get_daily_bars(symbol, start_date, end_date, adjust)
-                if "name" not in bars.columns and "name" in main_board.columns:
-                    name = main_board.loc[main_board["symbol"] == symbol, "name"].iloc[0]
-                    bars["name"] = name
-                frames.append(bars)
-            except Exception as exc:
-                failures.append((symbol, str(exc)))
-            if index % 100 == 0:
-                console.print(f"Fetched {index}/{len(symbols)} symbols, failures={len(failures)}")
+    names_by_symbol = dict(zip(main_board["symbol"], main_board["name"], strict=False)) if "name" in main_board.columns else None
+    resolved_workers = _resolve_workers(workers, len(symbols))
+    with console.status(f"Fetching daily bars for {len(symbols)} main-board symbols with {resolved_workers} workers..."):
+        frames, failures = _fetch_daily_frames(
+            repository=repository,
+            symbols=symbols,
+            start_date=start_date,
+            end_date=end_date,
+            adjust=adjust,
+            workers=workers,
+            names_by_symbol=names_by_symbol,
+            progress_every=100,
+        )
 
     if not frames:
         raise RuntimeError("No daily data was fetched.")
@@ -116,7 +130,7 @@ def fetch_main_board_daily(
     _write_parquet(output_path, frame)
     spot_output_path = output_dir / "spot" / f"{date.today().isoformat()}_main_board.parquet"
     _write_parquet(spot_output_path, main_board)
-    console.print(f"Fetched {len(frame)} daily rows for {len(frames)} symbols -> {output_path}")
+    console.print(f"Fetched {len(frame)} daily rows for {len(frames)} symbols with {resolved_workers} workers -> {output_path}")
     console.print(f"Main-board universe: {len(main_board)} symbols -> {spot_output_path}")
     if failures:
         failure_path = output_dir / "daily" / adjust / f"main_board_{start_date}_{end_date}_failures.csv"
@@ -169,6 +183,70 @@ def _repository(refresh_cache: bool, no_cache: bool, no_proxy: bool) -> MarketDa
         cache_enabled=not no_cache,
         refresh_cache=refresh_cache,
     )
+
+
+def _fetch_daily_frames(
+    repository: MarketDataRepository,
+    symbols: list[str],
+    start_date: str,
+    end_date: str,
+    adjust: str,
+    workers: int,
+    names_by_symbol: dict[str, str] | None = None,
+    progress_every: int | None = None,
+) -> tuple[list[pd.DataFrame], list[tuple[str, str]]]:
+    resolved_workers = _resolve_workers(workers, len(symbols))
+    results: dict[str, pd.DataFrame] = {}
+    failures: list[tuple[str, str]] = []
+
+    if resolved_workers == 1:
+        for index, symbol in enumerate(symbols, start=1):
+            try:
+                results[symbol] = _fetch_one_daily(repository, symbol, start_date, end_date, adjust, names_by_symbol)
+            except Exception as exc:
+                failures.append((symbol, str(exc)))
+            _print_fetch_progress(index, len(symbols), len(failures), progress_every)
+    else:
+        with ThreadPoolExecutor(max_workers=resolved_workers) as executor:
+            futures = {
+                executor.submit(_fetch_one_daily, repository, symbol, start_date, end_date, adjust, names_by_symbol): symbol
+                for symbol in symbols
+            }
+            for index, future in enumerate(as_completed(futures), start=1):
+                symbol = futures[future]
+                try:
+                    results[symbol] = future.result()
+                except Exception as exc:
+                    failures.append((symbol, str(exc)))
+                _print_fetch_progress(index, len(symbols), len(failures), progress_every)
+
+    frames = [results[symbol] for symbol in symbols if symbol in results]
+    return frames, failures
+
+
+def _fetch_one_daily(
+    repository: MarketDataRepository,
+    symbol: str,
+    start_date: str,
+    end_date: str,
+    adjust: str,
+    names_by_symbol: dict[str, str] | None,
+) -> pd.DataFrame:
+    bars = repository.get_daily_bars(symbol, start_date, end_date, adjust)
+    if names_by_symbol is not None and "name" not in bars.columns and symbol in names_by_symbol:
+        bars["name"] = names_by_symbol[symbol]
+    return bars
+
+
+def _resolve_workers(workers: int, item_count: int) -> int:
+    if workers < 1:
+        raise typer.BadParameter("--workers must be at least 1")
+    return max(1, min(workers, item_count))
+
+
+def _print_fetch_progress(index: int, total: int, failure_count: int, progress_every: int | None) -> None:
+    if progress_every is not None and (index % progress_every == 0 or index == total):
+        console.print(f"Fetched {index}/{total} symbols, failures={failure_count}")
 
 
 def _write_parquet(path: Path, frame: pd.DataFrame) -> None:
