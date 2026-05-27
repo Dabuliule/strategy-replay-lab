@@ -14,14 +14,18 @@ from rich.table import Table
 from main_wave_selector.data.cache import ParquetCache
 from main_wave_selector.data.provider import AkShareProvider
 from main_wave_selector.data.repository import MarketDataRepository
+from main_wave_selector.selection.backtest import ShortTermBacktestConfig, backtest_short_term
 from main_wave_selector.selection.main_wave import MainWaveConfig, select_main_wave
+from main_wave_selector.selection.short_term import ShortTermConfig, select_short_term
 from main_wave_selector.selection.universe import filter_main_board
 
 app = typer.Typer(help="A-share main-wave selector toolkit.")
 fetch_app = typer.Typer(help="Fetch A-share market data.")
 select_app = typer.Typer(help="Select A-share candidates.")
+backtest_app = typer.Typer(help="Backtest trading strategies.")
 app.add_typer(fetch_app, name="fetch")
 app.add_typer(select_app, name="select")
+app.add_typer(backtest_app, name="backtest")
 console = Console()
 DEFAULT_FETCH_WORKERS = min(8, os.cpu_count() or 4)
 
@@ -176,6 +180,99 @@ def select_main_wave_command(
     _print_candidates(candidates)
 
 
+@select_app.command("short-term")
+def select_short_term_command(
+    daily_file: Annotated[Path | None, typer.Option("--daily-file")] = None,
+    spot_file: Annotated[Path | None, typer.Option("--spot-file")] = None,
+    output: Annotated[Path, typer.Option("--output")] = Path("reports/candidates/short_term.csv"),
+    top: Annotated[int, typer.Option("--top")] = 3,
+    min_return_20d: Annotated[float, typer.Option("--min-return-20d")] = 10.0,
+    max_return_20d: Annotated[float, typer.Option("--max-return-20d")] = 30.0,
+    min_return_60d: Annotated[float, typer.Option("--min-return-60d")] = 15.0,
+    max_signal_day_return: Annotated[float, typer.Option("--max-signal-day-return")] = 5.0,
+    min_close_to_high_120: Annotated[float, typer.Option("--min-close-to-high-120")] = 0.9,
+    min_avg_amount_20d: Annotated[float, typer.Option("--min-avg-amount-20d")] = 0.0,
+) -> None:
+    """Select high-win-rate short-term candidates for next-day small red-open execution."""
+    daily_path = daily_file or _latest_file("data/raw/daily/**/*.parquet")
+    daily = pd.read_parquet(daily_path)
+    spot = None
+    if spot_file is not None:
+        spot = pd.read_parquet(spot_file)
+    else:
+        try:
+            spot = pd.read_parquet(_latest_file("data/raw/spot/*.parquet"))
+        except FileNotFoundError:
+            spot = None
+
+    config = ShortTermConfig(
+        min_return_20d=min_return_20d,
+        max_return_20d=max_return_20d,
+        min_return_60d=min_return_60d,
+        max_signal_day_return=max_signal_day_return,
+        min_close_to_high_120=min_close_to_high_120,
+        min_avg_amount_20d=min_avg_amount_20d,
+    )
+    candidates = select_short_term(daily, spot=spot, config=config).head(top)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    candidates.to_csv(output, index=False)
+
+    console.print(f"Daily data: {daily_path}")
+    console.print(f"Selected {len(candidates)} short-term candidates -> {output}")
+    console.print(
+        "执行规则：次日仅在 0% < 开盘涨幅 <= 0.5% 时买入；"
+        "T+2 开盘若盈利则卖出，否则 T+4 收盘卖出。"
+    )
+    _print_candidates(candidates)
+
+
+@backtest_app.command("short-term")
+def backtest_short_term_command(
+    daily_file: Annotated[Path | None, typer.Option("--daily-file")] = None,
+    spot_file: Annotated[Path | None, typer.Option("--spot-file")] = None,
+    output: Annotated[Path, typer.Option("--output")] = Path("reports/backtests/short_term_trades.csv"),
+    top: Annotated[int, typer.Option("--top")] = 3,
+    max_open_gap: Annotated[float, typer.Option("--max-open-gap")] = 0.5,
+    min_return_20d: Annotated[float, typer.Option("--min-return-20d")] = 10.0,
+    max_return_20d: Annotated[float, typer.Option("--max-return-20d")] = 30.0,
+    min_return_60d: Annotated[float, typer.Option("--min-return-60d")] = 15.0,
+    max_signal_day_return: Annotated[float, typer.Option("--max-signal-day-return")] = 5.0,
+    min_close_to_high_120: Annotated[float, typer.Option("--min-close-to-high-120")] = 0.9,
+    min_avg_amount_20d: Annotated[float, typer.Option("--min-avg-amount-20d")] = 0.0,
+) -> None:
+    """Backtest the short-term strategy using next-day tiny red-open entries."""
+    daily_path = daily_file or _latest_file("data/raw/daily/**/*.parquet")
+    daily = pd.read_parquet(daily_path)
+    spot = None
+    if spot_file is not None:
+        spot = pd.read_parquet(spot_file)
+    else:
+        try:
+            spot = pd.read_parquet(_latest_file("data/raw/spot/*.parquet"))
+        except FileNotFoundError:
+            spot = None
+
+    trades, summary = backtest_short_term(
+        daily,
+        spot=spot,
+        strategy_config=ShortTermConfig(
+            min_return_20d=min_return_20d,
+            max_return_20d=max_return_20d,
+            min_return_60d=min_return_60d,
+            max_signal_day_return=max_signal_day_return,
+            min_close_to_high_120=min_close_to_high_120,
+            min_avg_amount_20d=min_avg_amount_20d,
+        ),
+        backtest_config=ShortTermBacktestConfig(max_open_gap=max_open_gap, top=top),
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    trades.to_csv(output, index=False)
+
+    console.print(f"日线数据：{daily_path}")
+    console.print(f"回测交易明细：{output}")
+    _print_summary(summary)
+
+
 def _repository(refresh_cache: bool, no_cache: bool, no_proxy: bool) -> MarketDataRepository:
     return MarketDataRepository(
         provider=AkShareProvider(use_env_proxy=not no_proxy),
@@ -263,18 +360,56 @@ def _latest_file(pattern: str) -> Path:
 
 def _print_candidates(candidates: pd.DataFrame) -> None:
     table = Table(show_header=True, header_style="bold")
-    for column in ["symbol", "name", "close", "score", "return_20d", "return_60d", "close_to_high_120"]:
+    for column in [
+        "symbol",
+        "name",
+        "close",
+        "score",
+        "signal_day_return",
+        "return_20d",
+        "return_60d",
+        "close_to_high_120",
+    ]:
+        if column not in candidates.columns and column == "signal_day_return":
+            continue
         table.add_column(column)
     for _, row in candidates.head(20).iterrows():
-        table.add_row(
+        values = [
             str(row.get("symbol", "")),
             str(row.get("name", "")) if pd.notna(row.get("name", "")) else "",
             _fmt(row.get("close")),
             _fmt(row.get("score")),
-            _fmt(row.get("return_20d")),
-            _fmt(row.get("return_60d")),
-            _fmt(row.get("close_to_high_120")),
+        ]
+        if "signal_day_return" in candidates.columns:
+            values.append(_fmt(row.get("signal_day_return")))
+        values.extend(
+            [
+                _fmt(row.get("return_20d")),
+                _fmt(row.get("return_60d")),
+                _fmt(row.get("close_to_high_120")),
+            ]
         )
+        table.add_row(*values)
+    console.print(table)
+
+
+def _print_summary(summary: pd.Series) -> None:
+    labels = {
+        "trades": "交易笔数",
+        "signal_days": "有交易的信号日",
+        "win_rate_pct": "单笔胜率(%)",
+        "avg_return_pct": "单笔平均收益(%)",
+        "median_return_pct": "单笔收益中位数(%)",
+        "basket_win_rate_pct": "日篮子胜率(%)",
+        "basket_avg_return_pct": "日篮子平均收益(%)",
+        "worst_return_pct": "最大单笔亏损(%)",
+        "best_return_pct": "最大单笔收益(%)",
+    }
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("指标")
+    table.add_column("数值")
+    for metric, value in summary.items():
+        table.add_row(labels.get(str(metric), str(metric)), _fmt(value))
     console.print(table)
 
 

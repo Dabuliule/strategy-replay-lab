@@ -71,6 +71,36 @@ uv run main-wave fetch spot --no-proxy
 uv run main-wave select main-wave --top 50
 ```
 
+短线交易候选默认输出 3 只，适用于次日极小红开执行：
+
+```bash
+uv run main-wave select short-term
+```
+
+短线策略口径：
+
+- T 日收盘选出 `close > ma20 > ma60`、`ma20` 向上、接近 120 日高点的主板非 ST 股票
+- 20 日涨幅默认在 `10%` 到 `30%`，避免过弱或过热
+- T 日涨幅默认不超过 `5%`
+- T+1 只在极小红开时买入：`0% < 开盘涨幅 <= 0.5%`
+- T+2 开盘如果盈利就卖；否则最多持有到 T+4 收盘
+- 买入和卖出都符合 A 股 T+1 交易约束
+
+回测短线策略：
+
+```bash
+uv run main-wave backtest short-term
+```
+
+指定数据文件并导出交易明细：
+
+```bash
+uv run main-wave backtest short-term \
+  --daily-file data/raw/daily/qfq/main_board_20250101_20260527.parquet \
+  --spot-file data/raw/spot/2026-05-27_main_board.parquet \
+  --output reports/backtests/short_term_trades.csv
+```
+
 完整的主板主升浪筛选流程：
 
 ```bash
