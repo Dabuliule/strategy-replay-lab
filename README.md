@@ -1,74 +1,74 @@
 # main-wave-selector
 
-A-share data acquisition and stock selection toolkit.
+A 股数据获取与选股工具集。
 
-## Install
+## 安装
 
 ```bash
 uv sync
 ```
 
-## Fetch Data
+## 获取数据
 
-Fetch current A-share spot quotes:
+获取当前 A 股实时行情：
 
 ```bash
 uv run main-wave fetch spot
 ```
 
-Fetch daily bars for one or more stocks:
+获取一只或多只股票的日线数据：
 
 ```bash
 uv run main-wave fetch daily --symbol 600519 --symbol 000001 --start 20240101
 ```
 
-Fetch daily bars for the full main-board universe:
+获取全部主板股票的日线数据：
 
 ```bash
 uv run main-wave fetch main-board-daily --start 20240101 --no-proxy
 ```
 
-For a quick smoke test, fetch only the first few main-board symbols:
+如需快速冒烟测试，只获取前几个主板股票：
 
 ```bash
 uv run main-wave fetch main-board-daily --start 20240101 --limit 20 --no-proxy
 ```
 
-By default data is cached under `data/cache/akshare/` as Parquet files and exported under `data/raw/`.
+默认情况下，数据会以 Parquet 文件缓存到 `data/cache/akshare/`，并导出到 `data/raw/`。
 
-If your local proxy breaks Eastmoney/AkShare access, bypass proxy environment variables:
+如果本地代理影响 Eastmoney/AkShare 访问，可以绕过代理环境变量：
 
 ```bash
 uv run main-wave fetch spot --no-proxy
 ```
 
-## Visualize Data
+## 可视化数据
 
-Open and run `notebooks/a_share_visualization.ipynb`. It loads the newest Parquet files under `data/raw/` and includes charts for:
+打开并运行 `notebooks/a_share_visualization.ipynb`。它会加载 `data/raw/` 下最新的 Parquet 文件，并包含以下图表：
 
-- single-stock close price, MA5, MA20, and volume/amount
-- daily return distribution
-- normalized multi-stock performance comparison
-- spot quote top movers and top amount tables
+- 单只股票收盘价、MA5、MA20，以及成交量/成交额
+- 日收益率分布
+- 多只股票归一化表现对比
+- 实时行情涨幅榜和成交额榜
 
-For the main-wave workflow, open and run `notebooks/main_wave_candidates.ipynb`.
+如需使用主升浪筛选流程，打开并运行 `notebooks/main_wave_candidates.ipynb`。
 
-You can also write candidates to CSV:
+也可以将候选股票写入 CSV：
 
 ```bash
 uv run main-wave select main-wave --top 50
 ```
 
-End-to-end main-board main-wave workflow:
+完整的主板主升浪筛选流程：
 
 ```bash
 uv run main-wave fetch main-board-daily --start 20240101 --no-proxy
 uv run main-wave select main-wave --top 50
 ```
 
-## Output Schema
+## 输出结构
 
-Spot quote columns are normalized to:
+实时行情字段会标准化为：
 
 - `symbol`
 - `name`
@@ -81,7 +81,7 @@ Spot quote columns are normalized to:
 - `pe`
 - `pb`
 
-Daily bar columns are normalized to:
+日线数据字段会标准化为：
 
 - `date`
 - `symbol`
