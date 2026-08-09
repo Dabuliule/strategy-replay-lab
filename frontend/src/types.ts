@@ -137,7 +137,7 @@ export type StrategySummary = {
 export type StrategyParameter = {
   key: string
   label: string
-  type: 'number' | 'select' | 'boolean' | 'text'
+  type: 'number' | 'integer' | 'select' | 'boolean' | 'text'
   default: string | number | boolean
   min?: number
   max?: number
@@ -160,6 +160,7 @@ export type BacktestSummary = {
   profitFactor: number | null
   bestReturnPct: number | null
   worstReturnPct: number | null
+  evaluationLabel?: string
 }
 
 export type BacktestSignal = {
@@ -169,6 +170,10 @@ export type BacktestSignal = {
   name: string | null
   entryPrice: number
   outcomeReturnPct: number | null
+  exitDate?: string | null
+  exitPrice?: number | null
+  exitReason?: string | null
+  holdingDays?: number | null
   metrics: Record<string, string | number | boolean | null>
 }
 
@@ -233,6 +238,7 @@ export type TrainingOutcome = {
   classification: string
   exitDate: string | null
   exitPrice: number | null
+  exitReason?: string | null
 }
 
 export type ReviewSummary = {

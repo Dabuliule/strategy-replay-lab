@@ -22,7 +22,7 @@ def client(tmp_path: Path) -> TestClient:
     for path in (daily_root, spot_root, valuation_root, reports_root):
         path.mkdir(parents=True, exist_ok=True)
 
-    dates = pd.bdate_range(end="2025-01-10", periods=300)
+    dates = pd.bdate_range(end="2025-01-31", periods=300)
     close = pd.Series(range(300), dtype=float) / 100 + 10
     daily = pd.DataFrame(
         {
@@ -48,13 +48,14 @@ def client(tmp_path: Path) -> TestClient:
 
     strategy_root = reports_root / "close_breakout_confirmation"
     strategy_root.mkdir(parents=True)
+    entry_price = float(daily.loc[daily["date"].eq(pd.Timestamp("2025-01-10")), "close"].iloc[0])
     pd.DataFrame(
         [
             {
                 "symbol": "000001",
                 "name": "平安银行",
                 "signal_date": "2025-01-10",
-                "entry_close": 12.99,
+                "entry_close": entry_price,
                 "day_return_pct": 4.0,
                 "prior_20d_close_high": 12.8,
                 "volume_ratio_vs_prior_5d": 2.0,
@@ -107,6 +108,24 @@ def test_backtest_accepts_camel_case_and_persists_version(client: TestClient) ->
     saved = client.get(f"/api/backtests/{payload['runId']}")
     assert saved.status_code == 200
     assert saved.json()["strategyId"] == "close_breakout_confirmation"
+
+
+def test_breakout_backtest_defaults_to_dynamic_exit_plan(client: TestClient) -> None:
+    response = client.post(
+        "/api/backtests",
+        json={
+            "strategyId": "close_breakout_confirmation",
+            "startDate": "2025-01-01",
+            "endDate": "2025-01-31",
+            "parameters": {},
+            "pageSize": 10,
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["summary"]["evaluationLabel"] == "走弱信号退出"
+    assert payload["signals"]["items"][0]["exitReason"]
+    assert payload["signals"]["items"][0]["holdingDays"] <= 10
 
 
 def test_training_blocks_identity_and_future_until_decision(client: TestClient) -> None:

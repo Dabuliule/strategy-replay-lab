@@ -100,6 +100,8 @@ registry = StrategyRegistry(
                 "上影线占全天振幅小于20%",
                 "过去10日振幅小于15%，过去20日涨幅小于20%",
                 "20日均线走平或向上",
+                "收盘买入后按T+1执行：硬止损、突破失败或盈利走弱时退出",
+                "最长持有期只是时间止损，不是固定持有目标",
             ),
             signal_file="events.csv",
             summary_file="summary.csv",
@@ -108,24 +110,34 @@ registry = StrategyRegistry(
             symbol_column="symbol",
             name_column="name",
             entry_price_column="entry_close",
-            primary_horizon=10,
+            primary_horizon=0,
             outcome_columns={
+                0: "dynamic_net_return_pct",
                 1: "net_return_1d_pct",
                 3: "net_return_3d_pct",
                 5: "net_return_5d_pct",
                 10: "net_return_10d_pct",
             },
             exit_date_columns={
+                0: "dynamic_exit_date",
                 1: "exit_1d_date",
                 3: "exit_3d_date",
                 5: "exit_5d_date",
                 10: "exit_10d_date",
             },
             exit_price_columns={
+                0: "dynamic_exit_price",
                 1: "exit_1d_close",
                 3: "exit_3d_close",
                 5: "exit_5d_close",
                 10: "exit_10d_close",
+            },
+            outcome_labels={
+                0: "走弱信号退出",
+                1: "仅观察1个交易日",
+                3: "仅观察3个交易日",
+                5: "仅观察5个交易日",
+                10: "仅观察10个交易日",
             },
             point_in_time_metrics=(
                 "day_return_pct",
@@ -141,13 +153,27 @@ registry = StrategyRegistry(
             parameters=(
                 P(
                     "horizon",
-                    "持有交易日",
+                    "评价与退出口径",
                     "select",
-                    10,
+                    0,
                     options=tuple(
-                        {"label": f"{value}日", "value": value} for value in (1, 3, 5, 10)
+                        {"label": label, "value": value}
+                        for label, value in (
+                            ("按走弱信号退出（默认）", 0),
+                            ("仅观察1日", 1),
+                            ("仅观察3日", 3),
+                            ("仅观察5日", 5),
+                            ("仅观察10日", 10),
+                        )
                     ),
                 ),
+                P("hardStopPct", "硬止损（%）", "number", 8.0, 1.0, 30.0, 0.5),
+                P("profitActivationPct", "盈利保护启动（%）", "number", 5.0, 0.0, 30.0, 0.5),
+                P("trailingDrawdownPct", "最高收盘回撤（%）", "number", 3.0, 1.0, 20.0, 0.5),
+                P("maxHoldingDays", "最长持有交易日", "integer", 10, 1, 60, 1),
+                P("exitOnBreakoutFailure", "跌回突破位退出", "boolean", True),
+                P("exitOnMa5Weakness", "盈利后跌破MA5退出", "boolean", True),
+                P("exitOnTrailingDrawdown", "盈利后回撤退出", "boolean", True),
                 P("minDayReturn", "最低涨幅", "number", 3.0, 3.0, 7.0, 0.1),
                 P("maxDayReturn", "最高涨幅", "number", 7.0, 3.0, 7.0, 0.1),
                 P("minVolumeMultiple", "最低放量倍数", "number", 1.5, 1.5, 8.0, 0.1),
@@ -244,6 +270,7 @@ registry = StrategyRegistry(
             entry_price_column="entry_price",
             primary_horizon=0,
             outcome_columns={0: "net_return_pct"},
+            outcome_labels={0: "KDJ死叉退出"},
             exit_date_columns={0: "exit_date"},
             exit_price_columns={0: "exit_price"},
             point_in_time_metrics=("entry_pe_ttm", "entry_k", "entry_d", "entry_j"),

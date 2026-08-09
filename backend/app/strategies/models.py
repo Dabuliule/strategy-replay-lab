@@ -51,6 +51,7 @@ class StrategySpec:
     entry_price_column: str
     primary_horizon: int
     outcome_columns: dict[int, str]
+    outcome_labels: dict[int, str] = field(default_factory=dict)
     exit_date_columns: dict[int, str] = field(default_factory=dict)
     exit_price_columns: dict[int, str] = field(default_factory=dict)
     point_in_time_metrics: tuple[str, ...] = ()
@@ -63,5 +64,15 @@ class StrategySpec:
 
     @property
     def primary_horizon_label(self) -> str:
+        if self.primary_horizon in self.outcome_labels:
+            return self.outcome_labels[self.primary_horizon]
         suffix = "个交易日" if self.primary_horizon < 250 else "约1年"
         return f"{self.primary_horizon}{suffix}" if self.primary_horizon < 250 else suffix
+
+    def outcome_label(self, horizon: int) -> str:
+        if horizon in self.outcome_labels:
+            return self.outcome_labels[horizon]
+        if horizon == 0:
+            return "按策略退出"
+        suffix = "个交易日" if horizon < 250 else "约1年"
+        return f"观察{horizon}{suffix}" if horizon < 250 else "观察约1年"

@@ -1,10 +1,14 @@
 """Point-in-time strategy kernels used by backtests and blind replay training."""
 
 from .close_breakout_confirmation import (
+    BreakoutExitConfig,
     CloseBreakoutConfig,
 )
 from .close_breakout_confirmation import (
     add_features as add_close_breakout_features,
+)
+from .close_breakout_confirmation import (
+    evaluate_dynamic_exits as evaluate_close_breakout_dynamic_exits,
 )
 from .close_breakout_confirmation import (
     evaluate_signals as evaluate_close_breakout_signals,
@@ -70,6 +74,7 @@ from .persistent_low_turnover_breakout import (
 
 __all__ = [
     "AShareFeeSchedule",
+    "BreakoutExitConfig",
     "CloseBreakoutConfig",
     "DEFAULT_FEE_SCHEDULE",
     "LowPeKdjConfig",
@@ -85,6 +90,7 @@ __all__ = [
     "close_breakout_signal_mask",
     "close_breakout_signal_stages",
     "evaluate_close_breakout_signals",
+    "evaluate_close_breakout_dynamic_exits",
     "evaluate_low_pe_kdj_signals",
     "evaluate_low_valuation_volume_signals",
     "evaluate_persistent_low_turnover_signals",

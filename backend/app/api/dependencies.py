@@ -28,7 +28,12 @@ class AppServices:
         self.research = ResearchRepository(self.settings.research_db)
         self.market = LocalMarketData(self.settings.daily_root, self.settings.spot_root)
         self.journal = TradingJournal(self.settings.journal_db)
-        self.backtests = BacktestService(self.settings, registry, self.research)
+        self.backtests = BacktestService(
+            self.settings,
+            registry,
+            self.research,
+            market=self.market,
+        )
         self.training = TrainingService(self.backtests, self.research, self.market)
         self.data = DataService(self.settings, self.research)
         positions = self.journal.positions()

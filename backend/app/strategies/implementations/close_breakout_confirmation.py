@@ -31,6 +31,37 @@ class CloseBreakoutConfig:
     minimum_ma20_slope_pct: float = 0.0
 
 
+@dataclass(frozen=True, slots=True)
+class BreakoutExitConfig:
+    """Close-confirmed short-term exit plan applied after a breakout entry.
+
+    A-share T+1 is respected by only evaluating bars strictly after the entry
+    date.  Fixed-horizon returns remain useful labels, but they are not an exit
+    plan and are therefore calculated separately by :func:`evaluate_signals`.
+    """
+
+    hard_stop_pct: float = 8.0
+    profit_activation_pct: float = 5.0
+    trailing_close_drawdown_pct: float = 3.0
+    maximum_holding_days: int = 10
+    exit_on_breakout_failure: bool = True
+    exit_on_ma5_weakness: bool = True
+    exit_on_trailing_drawdown: bool = True
+
+
+DYNAMIC_EXIT_REASON_LABELS = {
+    "hard_stop_gap": "硬止损（低开越过）",
+    "hard_stop_intraday": "硬止损（盘中触及）",
+    "breakout_failure": "收盘跌回突破位",
+    "profit_ma5_weakness": "盈利后收盘跌破MA5",
+    "profit_trailing_drawdown": "盈利后从最高收盘回撤",
+    "profit_ma5_and_trailing": "盈利后跌破MA5且触发回撤",
+    "time_stop": "最长持有期退出",
+    "overlapping_signal": "持仓期间重复信号",
+    "insufficient_future_data": "未来行情不足",
+}
+
+
 def add_features(daily: pd.DataFrame) -> pd.DataFrame:
     """Calculate the close-confirmed breakout fields without future bars."""
 
@@ -236,3 +267,167 @@ def evaluate_signals(
                 )
             rows.append(row)
     return pd.DataFrame(rows)
+
+
+def evaluate_dynamic_exits(
+    events: pd.DataFrame,
+    daily: pd.DataFrame,
+    *,
+    config: BreakoutExitConfig = BreakoutExitConfig(),
+    fee_schedule: AShareFeeSchedule = DEFAULT_FEE_SCHEDULE,
+) -> pd.DataFrame:
+    """Evaluate an executable short-term exit plan for one security.
+
+    Signals that occur while an earlier signal is still held are marked as
+    overlapping and receive no return.  Stops are checked before close-based
+    weakness exits.  When a stop is crossed by the opening price, the opening
+    price is used instead of assuming a fill at the stop price.
+    """
+
+    require_columns(
+        events,
+        ("signal_date", "entry_close", "prior_20d_close_high"),
+    )
+    require_columns(daily, ("date", "open", "high", "low", "close"))
+    if config.hard_stop_pct <= 0 or config.hard_stop_pct >= 100:
+        raise ValueError("hard_stop_pct must be between 0 and 100")
+    if config.profit_activation_pct < 0:
+        raise ValueError("profit_activation_pct must be non-negative")
+    if config.trailing_close_drawdown_pct <= 0:
+        raise ValueError("trailing_close_drawdown_pct must be positive")
+    if config.maximum_holding_days < 1:
+        raise ValueError("maximum_holding_days must be positive")
+
+    bars = daily.copy()
+    bars["date"] = pd.to_datetime(bars["date"], errors="coerce")
+    for column in ("open", "high", "low", "close"):
+        bars[column] = pd.to_numeric(bars[column], errors="coerce")
+    bars = (
+        bars.dropna(subset=["date", "open", "high", "low", "close"])
+        .sort_values("date", kind="stable")
+        .drop_duplicates("date", keep="last")
+        .reset_index(drop=True)
+    )
+    bars["ma5"] = bars["close"].rolling(5, min_periods=5).mean()
+    dates = pd.DatetimeIndex(bars["date"])
+
+    output_columns = (
+        "dynamic_exit_date",
+        "dynamic_exit_price",
+        "dynamic_holding_days",
+        "dynamic_exit_reason",
+        "dynamic_exit_reason_label",
+        "dynamic_net_return_pct",
+    )
+    results = pd.DataFrame(index=events.index, columns=output_columns)
+    last_exit = pd.Timestamp.min
+
+    for event_index, event in events.sort_values("signal_date", kind="stable").iterrows():
+        signal_date = pd.Timestamp(event["signal_date"])
+        if signal_date <= last_exit:
+            results.loc[event_index, "dynamic_exit_reason"] = "overlapping_signal"
+            results.loc[event_index, "dynamic_exit_reason_label"] = DYNAMIC_EXIT_REASON_LABELS[
+                "overlapping_signal"
+            ]
+            continue
+
+        entry_price = float(event["entry_close"])
+        breakout_reference = float(event["prior_20d_close_high"])
+        entry_position = int(dates.searchsorted(signal_date, side="right"))
+        future = bars.iloc[
+            entry_position : entry_position + config.maximum_holding_days
+        ]
+        highest_close = entry_price
+        stop_price = entry_price * (1 - config.hard_stop_pct / 100)
+        activation_price = entry_price * (1 + config.profit_activation_pct / 100)
+        exit_result: dict[str, object] | None = None
+
+        for holding_day, day in enumerate(future.itertuples(index=False), start=1):
+            day_open = float(day.open)
+            day_low = float(day.low)
+            day_close = float(day.close)
+            if day_low <= stop_price:
+                gap_below = day_open <= stop_price
+                exit_result = {
+                    "date": day.date,
+                    "price": day_open if gap_below else stop_price,
+                    "holding_days": holding_day,
+                    "reason": "hard_stop_gap" if gap_below else "hard_stop_intraday",
+                }
+                break
+
+            highest_close = max(highest_close, day_close)
+            if config.exit_on_breakout_failure and day_close < breakout_reference:
+                exit_result = {
+                    "date": day.date,
+                    "price": day_close,
+                    "holding_days": holding_day,
+                    "reason": "breakout_failure",
+                }
+                break
+
+            activated = highest_close >= activation_price
+            profitable_now = net_return(entry_price, day_close, fee_schedule) > 0
+            below_ma5 = (
+                config.exit_on_ma5_weakness
+                and pd.notna(day.ma5)
+                and day_close < float(day.ma5)
+            )
+            trailing_broken = (
+                config.exit_on_trailing_drawdown
+                and day_close / highest_close - 1
+                <= -config.trailing_close_drawdown_pct / 100
+            )
+            if activated and profitable_now and (below_ma5 or trailing_broken):
+                reason = (
+                    "profit_ma5_and_trailing"
+                    if below_ma5 and trailing_broken
+                    else "profit_ma5_weakness"
+                    if below_ma5
+                    else "profit_trailing_drawdown"
+                )
+                exit_result = {
+                    "date": day.date,
+                    "price": day_close,
+                    "holding_days": holding_day,
+                    "reason": reason,
+                }
+                break
+
+        if exit_result is None and len(future) == config.maximum_holding_days:
+            last_day = future.iloc[-1]
+            exit_result = {
+                "date": last_day["date"],
+                "price": float(last_day["close"]),
+                "holding_days": config.maximum_holding_days,
+                "reason": "time_stop",
+            }
+
+        if exit_result is None:
+            results.loc[event_index, "dynamic_exit_reason"] = "insufficient_future_data"
+            results.loc[event_index, "dynamic_exit_reason_label"] = DYNAMIC_EXIT_REASON_LABELS[
+                "insufficient_future_data"
+            ]
+            # With no executable exit yet, later signals are also inside this open position.
+            last_exit = pd.Timestamp.max
+            continue
+
+        exit_date = pd.Timestamp(exit_result["date"])
+        exit_price = float(exit_result["price"])
+        reason = str(exit_result["reason"])
+        results.loc[event_index, output_columns] = (
+            exit_date,
+            exit_price,
+            int(exit_result["holding_days"]),
+            reason,
+            DYNAMIC_EXIT_REASON_LABELS[reason],
+            net_return(entry_price, exit_price, fee_schedule) * 100,
+        )
+        last_exit = exit_date
+
+    for column in ("dynamic_exit_price", "dynamic_holding_days", "dynamic_net_return_pct"):
+        results[column] = pd.to_numeric(results[column], errors="coerce")
+    results["dynamic_exit_date"] = pd.to_datetime(
+        results["dynamic_exit_date"], errors="coerce"
+    )
+    return results

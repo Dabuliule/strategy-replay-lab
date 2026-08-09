@@ -378,7 +378,7 @@ export function BacktestLab({ strategies, loading, initialStrategyId }: { strate
         </div>
         <div className="config-divider"><span>策略参数</span></div>
         {detail?.defaultParameters.length ? detail.defaultParameters.map((parameter) => <ParameterField key={parameter.key} parameter={parameter} value={parameters[parameter.key] ?? parameter.default} onChange={(value) => setParameters((current) => ({ ...current, [parameter.key]: value }))} />) : <p className="config-note"><LockKeyhole size={14} />当前策略使用固定规则，没有额外参数。</p>}
-        <div className="backtest-integrity"><ShieldCheck size={15} /><span><b>无未来函数校验</b><small>信号只读取当日收盘前可见数据</small></span></div>
+        <div className="backtest-integrity"><ShieldCheck size={15} /><span><b>收盘确认 · T+1退出</b><small>入场不读未来数据，退出从下一交易日逐日检查</small></span></div>
         <button className="primary-action full run-backtest" type="button" onClick={executeBacktest} disabled={!strategyId || running}>{running ? <LoaderCircle className="spin" size={16} /> : <Play size={15} />}{running ? '正在运行回测…' : '运行回测'}</button>
       </aside>
 
@@ -391,8 +391,8 @@ export function BacktestLab({ strategies, loading, initialStrategyId }: { strate
           <>
             <section className="metric-grid backtest-metric-grid">
               <MetricCard icon={BarChart3} label="样本数" value={number(run.summary.samples)} note={`${run.summary.stocks} 只股票`} />
-              <MetricCard icon={BadgeCheck} label="胜率" value={plainPercent(run.summary.winRatePct)} note="收益大于0的样本" />
-              <MetricCard icon={TrendingUp} label="平均收益" value={percent(run.summary.meanReturnPct)} note={`中位数 ${percent(run.summary.medianReturnPct)}`} />
+              <MetricCard icon={BadgeCheck} label="胜率" value={plainPercent(run.summary.winRatePct)} note={run.summary.evaluationLabel || '收益大于0的样本'} />
+              <MetricCard icon={TrendingUp} label="平均收益" value={percent(run.summary.meanReturnPct)} note={`${run.summary.evaluationLabel || '当前口径'} · 中位数 ${percent(run.summary.medianReturnPct)}`} />
               <MetricCard icon={Gauge} label="盈亏因子" value={number(run.summary.profitFactor)} note="收益风险质量" />
             </section>
             <section className="product-card result-range-card">
@@ -400,7 +400,7 @@ export function BacktestLab({ strategies, loading, initialStrategyId }: { strate
             </section>
             <section className="product-card data-card">
               <div className="card-header"><div><span className="card-eyebrow">SIGNALS</span><h2>历史信号</h2><p>本页显示前 {run.signals.pageSize} 条，共 {run.signals.total} 条。</p></div></div>
-              {run.signals.items.length ? <div className="product-table-wrap"><table className="product-table"><thead><tr><th>信号日期</th><th>股票</th><th>买入价</th><th>区间收益</th><th>信号指标</th></tr></thead><tbody>{run.signals.items.map((signal) => <tr key={signal.sampleId}><td className="mono">{signal.signalDate}</td><td><b>{signal.symbol}</b><small>{signal.name ?? '—'}</small></td><td className="mono">¥{signal.entryPrice.toFixed(2)}</td><td><strong className={metricTone(signal.outcomeReturnPct)}>{percent(signal.outcomeReturnPct)}</strong></td><td><div className="metric-chips">{Object.entries(signal.metrics).slice(0, 3).map(([key, value]) => <span key={key}>{key} <b>{String(value)}</b></span>)}</div></td></tr>)}</tbody></table></div> : <EmptyState title="这组参数没有产生信号" description="修改日期范围或策略参数后再运行。" />}
+              {run.signals.items.length ? <div className="product-table-wrap"><table className="product-table"><thead><tr><th>信号日期</th><th>股票</th><th>买入价</th><th>策略收益</th><th>退出</th><th>信号指标</th></tr></thead><tbody>{run.signals.items.map((signal) => <tr key={signal.sampleId}><td className="mono">{signal.signalDate}</td><td><b>{signal.symbol}</b><small>{signal.name ?? '—'}</small></td><td className="mono">¥{signal.entryPrice.toFixed(2)}</td><td><strong className={metricTone(signal.outcomeReturnPct)}>{percent(signal.outcomeReturnPct)}</strong></td><td><b>{signal.exitReason ?? run.summary.evaluationLabel ?? '—'}</b><small>{signal.exitDate ?? '—'}{signal.holdingDays ? ` · ${signal.holdingDays}日` : ''}</small></td><td><div className="metric-chips">{Object.entries(signal.metrics).slice(0, 3).map(([key, value]) => <span key={key}>{key} <b>{String(value)}</b></span>)}</div></td></tr>)}</tbody></table></div> : <EmptyState title="这组参数没有产生信号" description="修改日期范围或策略参数后再运行。" />}
             </section>
           </>
         )}
@@ -410,9 +410,10 @@ export function BacktestLab({ strategies, loading, initialStrategyId }: { strate
 }
 
 function ParameterField({ parameter, value, onChange }: { parameter: StrategyParameter; value: string | number | boolean; onChange: (value: string | number | boolean) => void }) {
-  if (parameter.type === 'boolean') return <label className="toggle-field"><span><b>{parameter.label}</b><small>启用后纳入回测条件</small></span><input type="checkbox" checked={Boolean(value)} onChange={(event) => onChange(event.target.checked)} /><i /></label>
+  if (parameter.type === 'boolean') return <label className="toggle-field"><span><b>{parameter.label}</b><small>点击切换该项策略规则</small></span><input type="checkbox" checked={Boolean(value)} onChange={(event) => onChange(event.target.checked)} /><i /></label>
   if (parameter.type === 'select') return <label className="product-field"><span>{parameter.label}</span><div className="field-select"><select value={String(value)} onChange={(event) => onChange(event.target.value)}>{parameter.options?.map((option) => <option key={String(option.value)} value={String(option.value)}>{option.label}</option>)}</select><ChevronDown size={14} /></div></label>
-  return <label className="product-field"><span>{parameter.label}</span><input type={parameter.type === 'number' ? 'number' : 'text'} min={parameter.min} max={parameter.max} value={String(value)} onChange={(event) => onChange(parameter.type === 'number' ? Number(event.target.value) : event.target.value)} /></label>
+  const numeric = parameter.type === 'number' || parameter.type === 'integer'
+  return <label className="product-field"><span>{parameter.label}</span><input type={numeric ? 'number' : 'text'} min={parameter.min} max={parameter.max} step={parameter.type === 'integer' ? 1 : undefined} value={String(value)} onChange={(event) => onChange(numeric ? Number(event.target.value) : event.target.value)} /></label>
 }
 
 const DECISION_REASONS = ['估值合理', '业绩稳定', '现金流健康', '行业景气', '形态清晰', '量价配合', '大盘环境正常', '暂无明显利空']

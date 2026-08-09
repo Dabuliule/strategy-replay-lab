@@ -89,6 +89,20 @@ class LocalMarketData:
         frame = frame[(frame["close"] > 0) & (frame["volume"] > 0)]
         return frame.sort_values("date").drop_duplicates("date", keep="last").reset_index(drop=True)
 
+    def revision_for(self, symbols: list[str]) -> int:
+        """Return a cheap revision fingerprint for the selected daily files."""
+
+        revision = 1_469_598_103_934_665_603
+        for symbol in sorted(set(symbols)):
+            path = self._files.get(str(symbol).zfill(6))
+            if path is None:
+                continue
+            stat = path.stat()
+            revision ^= stat.st_mtime_ns ^ stat.st_size
+            revision *= 1_099_511_628_211
+            revision &= (1 << 64) - 1
+        return revision
+
     @staticmethod
     def bar_on_or_before(frame: pd.DataFrame, selected_date: pd.Timestamp) -> pd.Series:
         eligible = frame[frame["date"] <= selected_date]

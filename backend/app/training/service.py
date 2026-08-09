@@ -180,12 +180,13 @@ class TrainingService:
             "signalDate": signal_date,
             "entryPrice": json_value(row.get(spec.entry_price_column), 4),
             "outcomeReturnPct": outcome,
-            "outcomeLabel": (
-                "直到KDJ死叉" if spec.id == "low_pe_kdj" else f"持有{horizon}个交易日"
-            ),
+            "outcomeLabel": spec.outcome_label(horizon),
             "classification": classification,
             "exitDate": json_value(row.get(spec.exit_date_columns.get(horizon, ""))),
             "exitPrice": json_value(row.get(spec.exit_price_columns.get(horizon, "")), 4),
+            "exitReason": json_value(
+                row.get("dynamic_exit_reason_label") if horizon == 0 else None
+            ),
             "decision": decision,
         }
 

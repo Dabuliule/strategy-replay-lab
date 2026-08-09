@@ -5,6 +5,10 @@ import pandas as pd
 import pytest
 
 from app.strategies.implementations.close_breakout_confirmation import (
+    BreakoutExitConfig,
+    evaluate_dynamic_exits,
+)
+from app.strategies.implementations.close_breakout_confirmation import (
     add_features as add_close_breakout_features,
 )
 from app.strategies.implementations.close_breakout_confirmation import (
@@ -185,6 +189,88 @@ def test_close_breakout_rules_and_evaluation_at_close() -> None:
     assert events.iloc[0]["entry_close"] == pytest.approx(10.55)
     assert events.iloc[0]["exit_1d_close"] == pytest.approx(10.60)
     assert events.iloc[0]["net_return_1d_pct"] == pytest.approx(net_return(10.55, 10.60) * 100)
+
+
+def test_close_breakout_dynamic_exit_is_t1_and_uses_first_weakness_rule() -> None:
+    dates = pd.bdate_range("2025-01-02", periods=16)
+    daily = pd.DataFrame(
+        {
+            "date": dates,
+            "open": [10.0] * 16,
+            "high": [10.2] * 16,
+            "low": [9.9] * 16,
+            "close": [10.0] * 16,
+        }
+    )
+    signal_date = dates[5]
+    # The entry-day low would hit the stop, but T+1 means it must be ignored.
+    daily.loc[5, ["open", "high", "low", "close"]] = [10.0, 10.6, 8.5, 10.5]
+    daily.loc[6, ["open", "high", "low", "close"]] = [10.5, 10.6, 10.2, 10.3]
+    daily.loc[7, ["open", "high", "low", "close"]] = [10.2, 10.3, 10.0, 10.1]
+    events = pd.DataFrame(
+        [
+            {
+                "signal_date": signal_date,
+                "entry_close": 10.5,
+                "prior_20d_close_high": 10.2,
+            },
+            {
+                "signal_date": dates[6],
+                "entry_close": 10.3,
+                "prior_20d_close_high": 10.2,
+            },
+        ]
+    )
+
+    result = evaluate_dynamic_exits(
+        events,
+        daily,
+        config=BreakoutExitConfig(maximum_holding_days=5),
+    )
+    assert result.loc[0, "dynamic_exit_date"] == dates[7]
+    assert result.loc[0, "dynamic_exit_reason"] == "breakout_failure"
+    assert result.loc[0, "dynamic_holding_days"] == 2
+    assert result.loc[1, "dynamic_exit_reason"] == "overlapping_signal"
+    assert result.loc[0, "dynamic_net_return_pct"] == pytest.approx(
+        net_return(10.5, 10.1) * 100
+    )
+
+
+def test_close_breakout_dynamic_exit_honors_gap_stop_and_time_stop() -> None:
+    dates = pd.bdate_range("2025-02-03", periods=12)
+    daily = pd.DataFrame(
+        {
+            "date": dates,
+            "open": 10.0,
+            "high": 10.2,
+            "low": 9.9,
+            "close": 10.0,
+        }
+    )
+    daily.loc[3, ["open", "high", "low", "close"]] = [8.8, 9.0, 8.7, 8.9]
+    stopped = evaluate_dynamic_exits(
+        pd.DataFrame(
+            [{"signal_date": dates[2], "entry_close": 10.0, "prior_20d_close_high": 9.5}]
+        ),
+        daily,
+    )
+    assert stopped.loc[0, "dynamic_exit_reason"] == "hard_stop_gap"
+    assert stopped.loc[0, "dynamic_exit_price"] == pytest.approx(8.8)
+
+    timed = evaluate_dynamic_exits(
+        pd.DataFrame(
+            [{"signal_date": dates[5], "entry_close": 10.0, "prior_20d_close_high": 9.5}]
+        ),
+        daily,
+        config=BreakoutExitConfig(
+            maximum_holding_days=3,
+            exit_on_breakout_failure=False,
+            exit_on_ma5_weakness=False,
+            exit_on_trailing_drawdown=False,
+        ),
+    )
+    assert timed.loc[0, "dynamic_exit_reason"] == "time_stop"
+    assert timed.loc[0, "dynamic_holding_days"] == 3
 
 
 def test_low_valuation_volume_record_uses_historical_valuation_and_first_day() -> None:

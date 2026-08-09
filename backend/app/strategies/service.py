@@ -3,15 +3,22 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from app.core.config import Settings
+from app.market.repository import LocalMarketData
 from app.research.repository import ResearchRepository
+from app.strategies.implementations.close_breakout_confirmation import (
+    BreakoutExitConfig,
+    evaluate_dynamic_exits,
+)
 from app.strategies.models import StrategySpec
 from app.strategies.registry import StrategyRegistry
 
@@ -43,10 +50,14 @@ class BacktestService:
         settings: Settings,
         registry: StrategyRegistry,
         repository: ResearchRepository,
+        market: LocalMarketData | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry
         self.repository = repository
+        self.market = market or LocalMarketData(settings.daily_root, settings.spot_root)
+        self._dynamic_outcome_cache: OrderedDict[tuple[Any, ...], pd.DataFrame] = OrderedDict()
+        self._dynamic_outcome_lock = Lock()
 
     def strategy_directory(self, spec: StrategySpec) -> Path:
         return self.settings.reports_root / spec.id
@@ -104,7 +115,7 @@ class BacktestService:
         parameters = self.resolve_parameters(spec, parameters or {})
         horizon = int(parameters.get("horizon", spec.primary_horizon))
         if horizon not in spec.outcome_columns:
-            raise ValueError(f"该策略不支持{horizon}日评价周期")
+            raise ValueError(f"该策略不支持评价口径{horizon}")
         outcome_column = spec.outcome_columns[horizon]
         frame = self.load_signals(strategy_id).copy()
         date_column = spec.signal_date_column
@@ -113,9 +124,81 @@ class BacktestService:
         if end_date:
             frame = frame[frame[date_column] <= pd.Timestamp(end_date)]
         frame = self._apply_parameter_filters(spec, frame, parameters)
+        if spec.id == "close_breakout_confirmation" and horizon == 0:
+            frame = self._with_dynamic_breakout_outcomes(frame, parameters)
         if require_outcome:
             frame = frame[pd.to_numeric(frame[outcome_column], errors="coerce").notna()]
         return spec, frame.reset_index(drop=True), parameters, horizon, outcome_column
+
+    def _with_dynamic_breakout_outcomes(
+        self,
+        frame: pd.DataFrame,
+        parameters: dict[str, Any],
+    ) -> pd.DataFrame:
+        config = BreakoutExitConfig(
+            hard_stop_pct=float(parameters["hardStopPct"]),
+            profit_activation_pct=float(parameters["profitActivationPct"]),
+            trailing_close_drawdown_pct=float(parameters["trailingDrawdownPct"]),
+            maximum_holding_days=int(float(parameters["maxHoldingDays"])),
+            exit_on_breakout_failure=self._as_bool(parameters["exitOnBreakoutFailure"]),
+            exit_on_ma5_weakness=self._as_bool(parameters["exitOnMa5Weakness"]),
+            exit_on_trailing_drawdown=self._as_bool(parameters["exitOnTrailingDrawdown"]),
+        )
+        identity = frame[["symbol", "signal_date"]].copy()
+        identity["signal_date"] = pd.to_datetime(identity["signal_date"], errors="coerce")
+        signal_hash = int(pd.util.hash_pandas_object(identity, index=False).sum())
+        cache_key = (
+            signal_hash,
+            len(frame),
+            self.market.revision_for(frame["symbol"].astype(str).unique().tolist()),
+            config.hard_stop_pct,
+            config.profit_activation_pct,
+            config.trailing_close_drawdown_pct,
+            config.maximum_holding_days,
+            config.exit_on_breakout_failure,
+            config.exit_on_ma5_weakness,
+            config.exit_on_trailing_drawdown,
+        )
+        with self._dynamic_outcome_lock:
+            cached = self._dynamic_outcome_cache.get(cache_key)
+            if cached is not None:
+                self._dynamic_outcome_cache.move_to_end(cache_key)
+                return cached.copy()
+
+            result = frame.copy()
+            outcomes: list[pd.DataFrame] = []
+            for symbol, events in result.groupby("symbol", sort=False):
+                try:
+                    daily = self.market.load_daily(str(symbol).zfill(6))
+                except (FileNotFoundError, KeyError, ValueError):
+                    continue
+                outcomes.append(evaluate_dynamic_exits(events, daily, config=config))
+            if outcomes:
+                evaluated = pd.concat(outcomes).sort_index()
+                for column in evaluated.columns:
+                    result[column] = evaluated[column]
+            else:
+                for column in (
+                    "dynamic_exit_date",
+                    "dynamic_exit_price",
+                    "dynamic_holding_days",
+                    "dynamic_exit_reason",
+                    "dynamic_exit_reason_label",
+                    "dynamic_net_return_pct",
+                ):
+                    result[column] = np.nan
+
+            self._dynamic_outcome_cache[cache_key] = result.copy()
+            self._dynamic_outcome_cache.move_to_end(cache_key)
+            while len(self._dynamic_outcome_cache) > 4:
+                self._dynamic_outcome_cache.popitem(last=False)
+            return result
+
+    @staticmethod
+    def _as_bool(value: Any) -> bool:
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
     @staticmethod
     def resolve_parameters(spec: StrategySpec, supplied: dict[str, Any]) -> dict[str, Any]:
@@ -136,6 +219,8 @@ class BacktestService:
                     raise ValueError(f"{definition.label}不能小于{definition.minimum}")
                 if definition.maximum is not None and numeric > definition.maximum:
                     raise ValueError(f"{definition.label}不能大于{definition.maximum}")
+                if definition.type == "integer" and not numeric.is_integer():
+                    raise ValueError(f"{definition.label}必须是整数")
             if definition.options:
                 allowed = {str(option["value"]) for option in definition.options}
                 if str(value) not in allowed:
@@ -207,9 +292,7 @@ class BacktestService:
             "signalCount": signal_count,
             "trainedCount": trained_count,
             "defaultParameters": [parameter.public() for parameter in spec.parameters],
-            "primaryHorizonLabel": (
-                "直到KDJ死叉" if spec.id == "low_pe_kdj" else spec.primary_horizon_label
-            ),
+            "primaryHorizonLabel": spec.outcome_label(spec.primary_horizon),
             "availableHorizons": spec.available_horizons,
             "rules": list(spec.rules),
         }
@@ -231,6 +314,7 @@ class BacktestService:
             parameters=parameters,
         )
         summary = self.summarize(frame, spec, outcome_column)
+        summary["evaluationLabel"] = spec.outcome_label(horizon)
         yearly = self.summarize_yearly(frame, spec, outcome_column)
         signals = self.paginate_signals(frame, spec, outcome_column, horizon, page, page_size)
         run = self.repository.save_backtest(
@@ -307,6 +391,12 @@ class BacktestService:
                     "outcomeReturnPct": json_value(row.get(outcome_column)),
                     "exitDate": json_value(row.get(spec.exit_date_columns.get(horizon, ""))),
                     "exitPrice": json_value(row.get(spec.exit_price_columns.get(horizon, "")), 4),
+                    "exitReason": json_value(
+                        row.get("dynamic_exit_reason_label") if horizon == 0 else None
+                    ),
+                    "holdingDays": json_value(
+                        row.get("dynamic_holding_days") if horizon == 0 else horizon
+                    ),
                     "metrics": metrics,
                 }
             )
