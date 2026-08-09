@@ -1,0 +1,20 @@
+services:
+  strategy-replay-lab:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: strategy-replay-lab:local
+    container_name: strategy-replay-lab
+    init: true
+    restart: unless-stopped
+    environment:
+      STRATEGY_REPLAY_UI_HOST: 0.0.0.0
+      STRATEGY_REPLAY_UI_PORT: 8501
+      STRATEGY_REPLAY_FRONTEND_DIST: /app/frontend/dist
+      STRATEGY_REPLAY_REPORTS_ROOT: /app/data/research/strategies
+      STRATEGY_REPLAY_JOURNAL_DB: /app/data/trading_journal.sqlite3
+      STRATEGY_REPLAY_RESEARCH_DB: /app/data/runtime/strategy_replay.sqlite3
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - ./data:/app/data

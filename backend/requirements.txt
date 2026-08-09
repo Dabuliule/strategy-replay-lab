@@ -1,0 +1,7 @@
+akshare
+fastapi>=0.115
+numpy
+pandas>=2
+pyarrow
+pydantic>=2
+uvicorn[standard]>=0.30

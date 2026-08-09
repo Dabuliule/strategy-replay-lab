@@ -1,8 +1,35 @@
-.venv/
-.ruff_cache/
-.pytest_cache/
+.DS_Store
 .idea/
+.vscode/
+
+# Python
+.venv/
+backend/.venv/
 __pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local market data and durable runtime state
 data/cache/
 data/raw/
-reports/
+data/runtime/
+data/research/
+data/backups/
+data/exports/
+data/reference/
+data/*.sqlite3
+data/*.sqlite3-shm
+data/*.sqlite3-wal
+
+# Local browser artifacts
+.playwright-cli/
+output/
+
+*.log

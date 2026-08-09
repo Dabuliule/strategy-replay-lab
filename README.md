@@ -1,139 +1,86 @@
-# main-wave-selector
+# Strategy Replay Lab
 
-A 股数据获取与选股工具集。
+**AlphaReplay** 是一个只通过 Web 使用的 A 股策略研究与盲测训练工作台。它把历史回测、逐日回放、模拟交易、人工判断训练和复盘统计放在同一个界面里；项目不再提供业务 CLI 或 Notebook。
 
-## 安装
+## 已接入的策略
+
+- 持续低换手缩量后首次放量转强
+- 放量创 20 日新高收盘确认
+- 低估值一年天量
+- 低市盈率 KDJ 金叉买入 / 死叉卖出
+
+每个策略共用同一套工作流：查看规则与参数、运行历史回测、浏览历史信号、进行未来行情隔离的盲测，并比较人工筛选与机械基准。
+
+## Web 功能
+
+- 专业浅色研究工作台：总览、策略中心、回测实验室、盲测训练、自由回放、交易复盘、数据中心和设置
+- 盲测训练：默认隐藏股票身份，只展示信号日及以前的 K 线；判断锁定后才返回身份和未来结果
+- 四类判断结果：买对、买错、成功避险、错过上涨；训练会话和统计按策略隔离
+- 自由回放：K 线、均线、成交量、MACD、KDJ，支持日期跳转和仅通过 `− / +` 缩放
+- 收盘模拟成交：默认按股数，支持金额、仓位和自定义快捷按钮
+- 永久账本：T+1、100 股整数买入、部分卖出成本、交易费用、软撤销、CSV 导出和交易日志跳转
+- 数据中心：检查日线、估值、实时快照、研究数据库和交易账本；实时行情刷新从页面发起并展示真实任务状态
+
+费用口径为佣金万 0.9 免五、过户费万 0.1、卖出印花税万 5。
+
+## 目录
+
+```text
+strategy-replay-lab/
+├── frontend/        React + TypeScript Web 应用
+├── backend/         FastAPI、策略、回测、训练、交易与数据服务
+├── data/            本地行情、估值、策略资产和 SQLite 账本（不进入镜像）
+├── Dockerfile
+└── compose.yaml
+```
+
+历史行情位于 `data/cache/akshare/daily/qfq/`，历史估值位于 `data/cache/eastmoney/valuation/`，四套权威策略结果位于 `data/research/strategies/`。模拟交易账本仍是 `data/trading_journal.sqlite3`，训练和回测版本保存在 `data/runtime/strategy_replay.sqlite3`。
+
+## Docker 运行
 
 ```bash
+docker compose up -d --build
+docker compose ps
+```
+
+访问 <http://127.0.0.1:8501>。前端在镜像构建阶段编译，宿主机 `data/` 以卷挂载，因此重建容器不会覆盖行情、训练记录或交易账本。
+
+停止服务：
+
+```bash
+docker compose down
+```
+
+## 本地开发
+
+后端：
+
+```bash
+cd backend
 uv sync
+uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8501
 ```
 
-## 获取数据
-
-获取当前 A 股实时行情：
+前端使用另一个终端；Vite 会把 `/api` 代理到本地后端：
 
 ```bash
-uv run main-wave fetch spot
+cd frontend
+npm install
+npm run dev
 ```
 
-获取一只或多只股票的日线数据：
+验证：
 
 ```bash
-uv run main-wave fetch daily --symbol 600519 --symbol 000001 --start 20240101
+cd backend && uv run pytest && uv run ruff check .
+cd frontend && npm run build
 ```
 
-日线数据支持并行拉取，默认最多使用 8 个 worker，也可以手动指定：
+## 数据与可追溯性
 
-```bash
-uv run main-wave fetch daily --symbol 600519 --symbol 000001 --start 20240101 --workers 4
-```
+- 信号特征只读取信号日当时可见的数据；未来区间只在评价阶段使用。
+- 财务和估值策略必须使用点时数据，不能用当前值回填历史。
+- 训练接口在判断锁定前不会返回未来收益、退出日期或股票身份。
+- 回测参数、训练理由和决策一经保存都有独立版本，不用界面演示数字代替真实结果。
 
-获取全部主板股票的日线数据：
-
-```bash
-uv run main-wave fetch main-board-daily --start 20240101 --no-proxy
-```
-
-主板全量日线同样支持并行拉取：
-
-```bash
-uv run main-wave fetch main-board-daily --start 20240101 --workers 8 --no-proxy
-```
-
-如需快速冒烟测试，只获取前几个主板股票：
-
-```bash
-uv run main-wave fetch main-board-daily --start 20240101 --limit 20 --no-proxy
-```
-
-默认情况下，数据会以 Parquet 文件缓存到 `data/cache/akshare/`，并导出到 `data/raw/`。
-
-如果本地代理影响 Eastmoney/AkShare 访问，可以绕过代理环境变量：
-
-```bash
-uv run main-wave fetch spot --no-proxy
-```
-
-## 可视化数据
-
-打开并运行 `notebooks/a_share_visualization.ipynb`。它会加载 `data/raw/` 下最新的 Parquet 文件，并包含以下图表：
-
-- 单只股票收盘价、MA5、MA20，以及成交量/成交额
-- 日收益率分布
-- 多只股票归一化表现对比
-- 实时行情涨幅榜和成交额榜
-
-如需使用主升浪筛选流程，打开并运行 `notebooks/main_wave_candidates.ipynb`。
-
-也可以将候选股票写入 CSV：
-
-```bash
-uv run main-wave select main-wave --top 50
-```
-
-短线交易候选默认输出 3 只，适用于次日极小红开执行：
-
-```bash
-uv run main-wave select short-term
-```
-
-短线策略口径：
-
-- T 日收盘选出 `close > ma20 > ma60`、`ma20` 向上、接近 120 日高点的主板非 ST 股票
-- 20 日涨幅默认在 `10%` 到 `30%`，避免过弱或过热
-- T 日涨幅默认不超过 `5%`
-- T+1 只在极小红开时买入：`0% < 开盘涨幅 <= 0.5%`
-- T+2 开盘如果盈利就卖；否则最多持有到 T+4 收盘
-- 买入和卖出都符合 A 股 T+1 交易约束
-
-回测短线策略：
-
-```bash
-uv run main-wave backtest short-term
-```
-
-指定数据文件并导出交易明细：
-
-```bash
-uv run main-wave backtest short-term \
-  --daily-file data/raw/daily/qfq/main_board_20250101_20260527.parquet \
-  --spot-file data/raw/spot/2026-05-27_main_board.parquet \
-  --output reports/backtests/short_term_trades.csv
-```
-
-完整的主板主升浪筛选流程：
-
-```bash
-uv run main-wave fetch main-board-daily --start 20240101 --no-proxy
-uv run main-wave select main-wave --top 50
-```
-
-## 输出结构
-
-实时行情字段会标准化为：
-
-- `symbol`
-- `name`
-- `price`
-- `change_pct`
-- `change`
-- `volume`
-- `amount`
-- `turnover_rate`
-- `pe`
-- `pb`
-
-日线数据字段会标准化为：
-
-- `date`
-- `symbol`
-- `open`
-- `close`
-- `high`
-- `low`
-- `volume`
-- `amount`
-- `amplitude`
-- `change_pct`
-- `change`
-- `turnover_rate`
+重构前的脚本、Notebook、阶段性报告和输出已完整压缩到 `data/backups/legacy_research_and_code_2026-08-04.tar.gz`；两份历史 Excel 成果保存在 `data/exports/legacy/`。
