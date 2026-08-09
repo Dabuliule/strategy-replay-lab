@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -13,11 +15,21 @@ from app.core.config import settings as default_settings
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     configured = settings or default_settings
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        application.state.services.data.start_background_tasks()
+        try:
+            yield
+        finally:
+            application.state.services.data.shutdown()
+
     application = FastAPI(
         title="AlphaReplay API",
         version="0.1.0",
         docs_url="/api/docs",
         redoc_url=None,
+        lifespan=lifespan,
     )
     application.state.services = AppServices(configured)
     application.add_middleware(

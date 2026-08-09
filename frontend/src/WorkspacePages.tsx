@@ -620,6 +620,14 @@ export function DataCenter() {
   }
   useEffect(loadStatus, [])
   useEffect(() => {
+    if (!status) return
+    const active = status.datasets.minute1m.status === 'running' || status.datasets.minute1m.liveStatus === 'running'
+    const timer = window.setTimeout(() => {
+      fetchDataStatus().then((payload) => payload && setStatus(payload))
+    }, active ? 5000 : 15000)
+    return () => window.clearTimeout(timer)
+  }, [status])
+  useEffect(() => {
     if (!job || !['queued', 'running'].includes(job.status)) return
     const timer = window.setTimeout(async () => {
       const next = await fetchDataRefreshJob(job.jobId)
@@ -648,6 +656,7 @@ export function DataCenter() {
           <DataSourceCard icon={LineChart} title="前复权日线" dataset={status.datasets.daily} detail={`${status.datasets.daily.securities.toLocaleString()} 只股票 · ${status.datasets.daily.files.toLocaleString()} 个文件`} />
           <DataSourceCard icon={CircleDollarSign} title="历史估值" dataset={status.datasets.valuation} detail={`${status.datasets.valuation.securities.toLocaleString()} 只股票 · ${status.datasets.valuation.files.toLocaleString()} 个文件`} />
           <DataSourceCard icon={BarChart3} title="实时快照" dataset={status.datasets.spot} detail={`${status.datasets.spot.securities.toLocaleString()} 只股票 · ${status.datasets.spot.snapshots.toLocaleString()} 份快照`} />
+          <MinuteDataSourceCard dataset={status.datasets.minute1m} />
           <article className="product-card data-source-card"><div><i><BookOpenCheck size={18} /></i><span className={`status-pill ${status.journal.exists ? 'ready' : 'draft'}`}><i />{status.journal.exists ? '账本可用' : '尚未创建'}</span></div><h3>决策与交易账本</h3><p>有效 {status.journal.trades.toLocaleString()} 笔 · 历史 {status.journal.totalTrades.toLocaleString()} 笔 · 训练 {status.research.decisions.toLocaleString()} 次</p><small>软撤销 {status.journal.voidedTrades.toLocaleString()} 笔 · 最近交易 {status.journal.lastTradeDate ?? '—'}</small></article>
         </div>
         <section className="metric-grid data-research-metrics"><MetricCard icon={FlaskConical} label="回测运行" value={number(status.research.backtestRuns)} note="已保存实验" /><MetricCard icon={BrainCircuit} label="训练会话" value={number(status.research.trainingSessions)} note="按策略独立" /><MetricCard icon={BookOpenCheck} label="锁定判断" value={number(status.research.decisions)} note="不可事后修改" /><MetricCard icon={History} label="交易账本" value={number(status.journal.trades)} note="模拟成交记录" /></section>
@@ -661,6 +670,35 @@ function DataSourceCard({ icon: Icon, title, dataset, detail }: { icon: typeof L
   const ready = dataset.status === 'ready' || dataset.status === 'available' || dataset.status === 'ok'
   const statusLabel = ready ? '数据可用' : dataset.status === 'missing' ? '数据缺失' : '需要检查'
   return <article className="product-card data-source-card"><div><i><Icon size={18} /></i><span className={`status-pill ${ready ? 'ready' : 'draft'}`}><i />{statusLabel}</span></div><h3>{title}</h3><p>{detail}</p><small>最新日期 {dataset.latestDate ?? '—'}</small></article>
+}
+
+function MinuteDataSourceCard({ dataset }: { dataset: DataStatus['datasets']['minute1m'] }) {
+  const running = dataset.status === 'running'
+  const ready = dataset.status === 'ready'
+  const progress = dataset.totalSymbols
+    ? Math.min(100, dataset.processedSymbols / dataset.totalSymbols * 100)
+    : 0
+  const statusLabel = running
+    ? '后台采集中'
+    : ready
+      ? '自动采集已启用'
+      : dataset.status === 'disabled'
+        ? '自动采集已关闭'
+        : dataset.status === 'failed'
+          ? '上轮采集失败'
+          : '等待首次采集'
+  const coverage = running
+    ? `本轮已处理 ${dataset.processedSymbols.toLocaleString()} 只 · 新增 ${dataset.rowsAdded.toLocaleString()} 行`
+    : `${dataset.securities.toLocaleString()} 只股票 · ${dataset.files.toLocaleString()} 个交易日文件 · ${dataset.rows.toLocaleString()} 行`
+  const liveSummary = `盘中关注 ${dataset.watchedSymbols.length} 只 · ${dataset.liveMessage}`
+  return <article className="product-card data-source-card minute-data-card">
+    <div><i><Clock3 size={18} /></i><span className={`status-pill ${running || ready ? 'ready' : 'draft'}`}><i />{statusLabel}</span></div>
+    <h3>1分钟分时线</h3>
+    <p>{coverage}</p>
+    {running ? <div className="minute-sync-progress"><span style={{ width: `${progress}%` }} /></div> : null}
+    <small className="minute-live-summary">{liveSummary}</small>
+    <small>{running ? `${dataset.message} · ${progress.toFixed(1)}%` : `${dataset.message} · 最新日期 ${dataset.latestDate ?? '—'}`}</small>
+  </article>
 }
 
 export function SettingsPage() {

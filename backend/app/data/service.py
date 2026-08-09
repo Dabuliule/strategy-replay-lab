@@ -12,6 +12,7 @@ from typing import Any
 import pandas as pd
 
 from app.core.config import Settings
+from app.data.minute_collector import MinuteCollector
 from app.research.repository import ResearchRepository
 
 SPOT_COLUMNS = {
@@ -37,6 +38,17 @@ class DataService:
         self.repository = repository
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="data-refresh")
         self._submit_lock = threading.Lock()
+        self.minute_collector = MinuteCollector(settings)
+
+    def start_background_tasks(self) -> None:
+        self.minute_collector.start()
+
+    def shutdown(self) -> None:
+        self.minute_collector.shutdown()
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def watch_minute_symbol(self, symbol: str) -> None:
+        self.minute_collector.watch_symbol(symbol)
 
     def status(self) -> dict[str, Any]:
         daily_files = list(self.settings.daily_root.glob("*.parquet"))
@@ -68,6 +80,7 @@ class DataService:
                     "securities": spot_securities,
                     "latestDate": latest_spot_date,
                 },
+                "minute1m": self.minute_collector.status(),
             },
             "journal": self._journal_status(),
             "research": self._research_status(),

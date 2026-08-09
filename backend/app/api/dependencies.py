@@ -31,6 +31,10 @@ class AppServices:
         self.backtests = BacktestService(self.settings, registry, self.research)
         self.training = TrainingService(self.backtests, self.research, self.market)
         self.data = DataService(self.settings, self.research)
+        positions = self.journal.positions()
+        if not positions.empty:
+            for symbol in positions["symbol"].astype(str):
+                self.data.watch_minute_symbol(symbol)
 
     def load_daily(self, symbol: str) -> pd.DataFrame:
         code = str(symbol).zfill(6)

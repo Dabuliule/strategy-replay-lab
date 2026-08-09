@@ -19,7 +19,7 @@
 - 自由回放：K 线、均线、成交量、MACD、KDJ，支持日期跳转和仅通过 `− / +` 缩放
 - 收盘模拟成交：默认按股数，支持金额、仓位和自定义快捷按钮
 - 永久账本：T+1、100 股整数买入、部分卖出成本、交易费用、软撤销、CSV 导出和交易日志跳转
-- 数据中心：检查日线、估值、实时快照、研究数据库和交易账本；实时行情刷新从页面发起并展示真实任务状态
+- 数据中心：检查日线、估值、实时快照、1分钟分时、研究数据库和交易账本；实时行情刷新和分钟线后台进度都展示真实任务状态
 
 费用口径为佣金万 0.9 免五、过户费万 0.1、卖出印花税万 5。
 
@@ -35,6 +35,10 @@ strategy-replay-lab/
 ```
 
 历史行情位于 `data/cache/akshare/daily/qfq/`，历史估值位于 `data/cache/eastmoney/valuation/`，四套权威策略结果位于 `data/research/strategies/`。模拟交易账本仍是 `data/trading_journal.sqlite3`，训练和回测版本保存在 `data/runtime/strategy_replay.sqlite3`。
+
+免费1分钟线位于 `data/cache/akshare/minute/1m/{股票代码}/{交易日}.parquet`。容器启动后会检查缺口；盘中对正在查看、持仓和最近关注的股票在每分钟结束后更新，交易日北京时间15:10起优先补齐当天全沪深主板数据。采集以新浪免费分时为主、东方财富为备用。免费接口只提供近期数据，系统不会把缺失的历史分时伪装成已下载；返回中开盘价为0的不完整记录也不会入库。
+
+分钟文件统一使用 schema v1：`timestamp/trade_date/symbol/open/high/low/close/volume/amount/vwap/source/quality/is_complete/frequency/schema_version`。成交量单位统一为股，成交额为人民币元，时间为北京时间；Parquet 使用 Zstandard 压缩并带数据集、周期、单位和时区元数据。这组 OHLCVA 基础字段可直接计算均线、MACD、KDJ、量价、VWAP 和网格触发。
 
 ## Docker 运行
 

@@ -152,6 +152,7 @@ def replay(
     reveal: bool = False,
 ) -> dict[str, Any]:
     s = services(request)
+    s.data.watch_minute_symbol(symbol)
     try:
         frame = s.load_daily(symbol)
     except KeyError as error:
@@ -216,6 +217,7 @@ def replay(
 @router.post("/trades")
 def execute_trade(request: Request, payload: TradeRequest) -> dict[str, Any]:
     s = services(request)
+    s.data.watch_minute_symbol(payload.symbol)
     try:
         frame = s.load_daily(payload.symbol)
         bar = s.market.bar_on_or_before(frame, pd.Timestamp(payload.trade_date))

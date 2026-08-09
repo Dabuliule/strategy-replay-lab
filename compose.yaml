@@ -14,6 +14,10 @@ services:
       STRATEGY_REPLAY_REPORTS_ROOT: /app/data/research/strategies
       STRATEGY_REPLAY_JOURNAL_DB: /app/data/trading_journal.sqlite3
       STRATEGY_REPLAY_RESEARCH_DB: /app/data/runtime/strategy_replay.sqlite3
+      STRATEGY_REPLAY_MINUTE_ROOT: /app/data/cache/akshare/minute/1m
+      STRATEGY_REPLAY_MINUTE_SYNC_ENABLED: "true"
+      STRATEGY_REPLAY_MINUTE_SYNC_WORKERS: "2"
+      STRATEGY_REPLAY_MINUTE_REQUEST_INTERVAL: "2.0"
     ports:
       - "127.0.0.1:8501:8501"
     volumes:

@@ -15,6 +15,17 @@ class Settings:
     frontend_dist: Path
     journal_db: Path
     research_db: Path
+    minute_root: Path | None = None
+    minute_sync_enabled: bool = False
+    minute_sync_workers: int = 2
+    minute_sync_request_interval: float = 2.0
+
+
+def _environment_bool(name: str, default: bool) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def load_settings() -> Settings:
@@ -49,6 +60,21 @@ def load_settings() -> Settings:
                 "STRATEGY_REPLAY_RESEARCH_DB",
                 data_root / "runtime/strategy_replay.sqlite3",
             )
+        ),
+        minute_root=Path(
+            os.environ.get(
+                "STRATEGY_REPLAY_MINUTE_ROOT",
+                data_root / "cache/akshare/minute/1m",
+            )
+        ),
+        minute_sync_enabled=_environment_bool("STRATEGY_REPLAY_MINUTE_SYNC_ENABLED", True),
+        minute_sync_workers=max(
+            1,
+            min(4, int(os.environ.get("STRATEGY_REPLAY_MINUTE_SYNC_WORKERS", "2"))),
+        ),
+        minute_sync_request_interval=max(
+            0.0,
+            float(os.environ.get("STRATEGY_REPLAY_MINUTE_REQUEST_INTERVAL", "2.0")),
         ),
     )
 

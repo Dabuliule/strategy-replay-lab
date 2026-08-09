@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -7,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.data.minute_collector import CHINA_TIMEZONE, MinuteCollector
 from app.data.service import DataService
 from app.main import create_app
 
@@ -206,4 +208,99 @@ def test_data_status_parses_last_daily_filename_date_and_keeps_audit_counts(
     assert status.status_code == 200
     payload = status.json()
     assert payload["datasets"]["daily"]["latestDate"] == "2026-08-01"
+    assert payload["datasets"]["minute1m"]["status"] == "disabled"
     assert payload["journal"]["totalTrades"] >= payload["journal"]["trades"]
+
+
+def test_minute_collector_normalizes_volume_and_merges_partitions(tmp_path: Path) -> None:
+    settings = Settings(
+        project_root=tmp_path,
+        daily_root=tmp_path / "daily",
+        spot_root=tmp_path / "spot",
+        valuation_root=tmp_path / "valuation",
+        reports_root=tmp_path / "reports",
+        frontend_dist=tmp_path / "frontend",
+        journal_db=tmp_path / "journal.sqlite3",
+        research_db=tmp_path / "research.sqlite3",
+        minute_root=tmp_path / "minute/1m",
+        minute_sync_enabled=False,
+    )
+    raw = pd.DataFrame(
+        {
+            "时间": ["2026-08-07 09:30:00", "2026-08-07 09:31:00"],
+            "开盘": [10.0, 10.1],
+            "最高": [10.2, 10.2],
+            "最低": [9.9, 10.0],
+            "收盘": [10.1, 10.15],
+            "成交量": [12, 8],
+            "成交额": [12_000, 8_000],
+            "均价": [10.0, 10.1],
+        }
+    )
+    collector = MinuteCollector(settings)
+    normalized = collector._normalize(raw, "000001")
+    assert normalized["volume"].tolist() == [1200, 800]
+    sina = collector._normalize(
+        raw.rename(
+            columns={
+                "时间": "day",
+                "开盘": "open",
+                "最高": "high",
+                "最低": "low",
+                "收盘": "close",
+                "成交量": "volume",
+                "成交额": "amount",
+            }
+        ),
+        "000001",
+        source="sina",
+    )
+    assert sina["volume"].tolist() == [12, 8]
+    assert collector._persist_symbol("000001", normalized) == 2
+    assert collector._persist_symbol("000001", normalized) == 0
+    saved = pd.read_parquet(tmp_path / "minute/1m/000001/2026-08-07.parquet")
+    assert len(saved) == 2
+    assert saved.columns.tolist() == [
+        "timestamp",
+        "trade_date",
+        "symbol",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "vwap",
+        "source",
+        "quality",
+        "is_complete",
+        "frequency",
+        "schema_version",
+    ]
+    assert saved["vwap"].tolist() == [10.0, 10.0]
+    assert saved["is_complete"].all()
+    assert saved["timestamp"].is_monotonic_increasing
+
+
+def test_minute_collector_schedules_after_shanghai_close() -> None:
+    before_close = datetime(2026, 8, 10, 14, 0, tzinfo=CHINA_TIMEZONE)
+    after_close = datetime(2026, 8, 10, 16, 0, tzinfo=CHINA_TIMEZONE)
+    assert MinuteCollector._next_close_run(before_close).isoformat().startswith(
+        "2026-08-10T15:10:00"
+    )
+    assert MinuteCollector._next_close_run(after_close).isoformat().startswith(
+        "2026-08-11T15:10:00"
+    )
+    assert MinuteCollector._is_live_sync_time(
+        datetime(2026, 8, 10, 10, 0, tzinfo=CHINA_TIMEZONE)
+    )
+    assert not MinuteCollector._is_live_sync_time(
+        datetime(2026, 8, 10, 12, 0, tzinfo=CHINA_TIMEZONE)
+    )
+
+
+def test_opening_replay_adds_symbol_to_live_minute_watch(client: TestClient) -> None:
+    response = client.get("/api/replay", params={"symbol": "000001", "date": "2025-01-10"})
+    assert response.status_code == 200
+    minute_status = client.get("/api/data/status").json()["datasets"]["minute1m"]
+    assert minute_status["watchedSymbols"] == ["000001"]

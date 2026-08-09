@@ -253,6 +253,38 @@ export type DataStatus = {
     daily: { status: string; securities: number; files: number; latestDate: string | null }
     valuation: { status: string; securities: number; files: number; latestDate: string | null }
     spot: { status: string; snapshots: number; securities: number; latestDate: string | null }
+    minute1m: {
+      status: 'disabled' | 'pending' | 'running' | 'ready' | 'failed' | 'interrupted'
+      enabled: boolean
+      frequency: '1m'
+      schemaVersion: number
+      schemaColumns: string[]
+      provider: string
+      scope: string
+      securities: number
+      files: number
+      rows: number
+      sizeBytes: number
+      latestDate: string | null
+      runId: string | null
+      startedAt: string | null
+      finishedAt: string | null
+      nextRunAt: string | null
+      totalSymbols: number
+      processedSymbols: number
+      succeededSymbols: number
+      failedSymbols: number
+      emptySymbols: number
+      rowsAdded: number
+      message: string
+      failureSamples: Array<{ symbol: string; error: string }>
+      watchedSymbols: string[]
+      liveStatus: 'waiting' | 'running' | 'ready' | 'failed'
+      liveLastStartedAt: string | null
+      liveLastFinishedAt: string | null
+      liveLastSuccessAt: string | null
+      liveMessage: string
+    }
   }
   journal: {
     exists: boolean
