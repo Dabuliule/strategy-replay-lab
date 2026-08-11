@@ -12,6 +12,7 @@ from typing import Any
 import pandas as pd
 
 from app.core.config import Settings
+from app.data.daily_collector import DailyCollector
 from app.data.minute_collector import MinuteCollector
 from app.research.repository import ResearchRepository
 
@@ -38,12 +39,15 @@ class DataService:
         self.repository = repository
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="data-refresh")
         self._submit_lock = threading.Lock()
+        self.daily_collector = DailyCollector(settings)
         self.minute_collector = MinuteCollector(settings)
 
     def start_background_tasks(self) -> None:
+        self.daily_collector.start()
         self.minute_collector.start()
 
     def shutdown(self) -> None:
+        self.daily_collector.shutdown()
         self.minute_collector.shutdown()
         self._executor.shutdown(wait=False, cancel_futures=True)
 
@@ -51,8 +55,6 @@ class DataService:
         self.minute_collector.watch_symbol(symbol)
 
     def status(self) -> dict[str, Any]:
-        daily_files = list(self.settings.daily_root.glob("*.parquet"))
-        daily_symbols = {path.name[:6] for path in daily_files if path.name[:6].isdigit()}
         valuation_files = list(self.settings.valuation_root.glob("*.parquet"))
         valuation_symbols = {path.name[:6] for path in valuation_files if path.name[:6].isdigit()}
         spot_files = list(self.settings.spot_root.glob("*.parquet"))
@@ -62,12 +64,7 @@ class DataService:
         spot_securities = self._row_count(latest_spot)
         return {
             "datasets": {
-                "daily": {
-                    "status": "ready" if daily_files else "missing",
-                    "securities": len(daily_symbols),
-                    "files": len(daily_files),
-                    "latestDate": self._latest_daily_date(daily_files),
-                },
+                "daily": self.daily_collector.status(),
                 "valuation": {
                     "status": "ready" if valuation_files else "missing",
                     "securities": len(valuation_symbols),
@@ -93,10 +90,6 @@ class DataService:
             return None
         year, month, day = matches[-1]
         return f"{year}-{month}-{day}"
-
-    def _latest_daily_date(self, files: list[Path]) -> str | None:
-        dates = [self._date_from_name(path.name[6:]) for path in files]
-        return max((item for item in dates if item), default=None)
 
     @staticmethod
     def _latest_file_for_date(files: list[Path], date_value: str | None) -> Path | None:
@@ -179,26 +172,36 @@ class DataService:
         return counts
 
     def refresh(self, dataset: str, force: bool = False) -> dict[str, Any]:
-        if dataset != "spot":
-            raise ValueError("当前Web刷新只支持spot实时快照")
+        if dataset not in {"spot", "daily"}:
+            raise ValueError("当前Web刷新只支持spot实时快照或daily日线")
         job = self.repository.create_data_job(dataset)
         with self._submit_lock:
-            self._executor.submit(self._run_job, job["jobId"], force)
+            self._executor.submit(self._run_job, job["jobId"], dataset, force)
         return job
 
-    def _run_job(self, job_id: str, force: bool) -> None:
-        self.repository.update_data_job(job_id, status="running", message="正在获取A股行情")
+    def _run_job(self, job_id: str, dataset: str, force: bool) -> None:
+        initial_message = "正在更新前复权日线" if dataset == "daily" else "正在获取A股行情"
+        self.repository.update_data_job(job_id, status="running", message=initial_message)
         try:
-            result = self._refresh_spot(force)
+            if dataset == "daily":
+                result = self.daily_collector.run_once(force=force, resume=not force)
+            else:
+                result = self._refresh_spot(force)
         except Exception as error:  # network/provider failures must remain visible to the UI
             self.repository.update_data_job(
                 job_id,
                 status="failed",
-                message=f"行情刷新失败: {type(error).__name__}: {error}",
+                message=f"数据刷新失败: {type(error).__name__}: {error}",
             )
             return
+        if dataset == "daily":
+            job_status = "completed" if result.get("complete") else "failed"
+            message = result.get("message") or "日线更新任务已结束"
+        else:
+            job_status = "completed"
+            message = "行情快照已更新"
         self.repository.update_data_job(
-            job_id, status="completed", message="行情快照已更新", result=result
+            job_id, status=job_status, message=message, result=result
         )
 
     def _refresh_spot(self, force: bool) -> dict[str, Any]:

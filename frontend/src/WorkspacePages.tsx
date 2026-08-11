@@ -622,7 +622,7 @@ export function DataCenter() {
   useEffect(loadStatus, [])
   useEffect(() => {
     if (!status) return
-    const active = status.datasets.minute1m.status === 'running' || status.datasets.minute1m.liveStatus === 'running'
+    const active = status.datasets.daily.status === 'running' || status.datasets.minute1m.status === 'running' || status.datasets.minute1m.liveStatus === 'running'
     const timer = window.setTimeout(() => {
       fetchDataStatus().then((payload) => payload && setStatus(payload))
     }, active ? 5000 : 15000)
@@ -647,14 +647,24 @@ export function DataCenter() {
     else setError('实时行情刷新请求失败，没有修改任何数据。')
   }
 
+  const refreshDaily = async () => {
+    setError('')
+    const next = await refreshData('daily')
+    if (next) setJob(next)
+    else setError('日线补齐请求失败，没有修改任何数据。')
+  }
+
+  const jobRunning = job?.status === 'queued' || job?.status === 'running'
+  const jobTitle = job?.dataset === 'daily' ? '日线补齐任务' : '实时行情任务'
+
   return (
     <div className="page-stack data-center-page">
-      <section className="data-principle product-card"><div><Database size={24} /><span><b>数据状态来自本地服务</b><small>页面只展示接口返回的真实覆盖范围，不使用演示数字。</small></span></div><div className="data-header-actions"><button type="button" className="icon-text-button" onClick={loadStatus} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} size={14} />刷新状态</button><button type="button" className="primary-action" onClick={refreshSpot} disabled={job?.status === 'queued' || job?.status === 'running'}><Database size={14} />更新实时快照</button></div></section>
+      <section className="data-principle product-card"><div><Database size={24} /><span><b>数据状态来自本地服务</b><small>页面只展示接口返回的真实覆盖范围，不使用演示数字。</small></span></div><div className="data-header-actions"><button type="button" className="icon-text-button" onClick={loadStatus} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} size={14} />刷新状态</button><button type="button" className="icon-text-button" onClick={refreshDaily} disabled={jobRunning || status?.datasets.daily.status === 'running'}><LineChart size={14} />补齐日线</button><button type="button" className="primary-action" onClick={refreshSpot} disabled={jobRunning}><Database size={14} />更新实时快照</button></div></section>
       {error && <div className="inline-message warning"><TriangleAlert size={14} />{error}</div>}
-      {job && <div className={`data-job ${job.status}`}><LoaderCircle className={['queued','running'].includes(job.status) ? 'spin' : ''} size={15} /><span><b>实时行情任务：{JOB_STATUS_LABELS[job.status]}</b><small>{job.message ?? `任务编号 ${job.jobId}`}</small></span></div>}
+      {job && <div className={`data-job ${job.status}`}><LoaderCircle className={['queued','running'].includes(job.status) ? 'spin' : ''} size={15} /><span><b>{jobTitle}：{JOB_STATUS_LABELS[job.status]}</b><small>{job.message ?? `任务编号 ${job.jobId}`}</small></span></div>}
       {loading && !status ? <section className="product-card"><SkeletonRows count={4} /></section> : status ? <>
         <div className="data-source-grid">
-          <DataSourceCard icon={LineChart} title="前复权日线" dataset={status.datasets.daily} detail={`${status.datasets.daily.securities.toLocaleString()} 只股票 · ${status.datasets.daily.files.toLocaleString()} 个文件`} />
+          <DailyDataSourceCard dataset={status.datasets.daily} />
           <DataSourceCard icon={CircleDollarSign} title="历史估值" dataset={status.datasets.valuation} detail={`${status.datasets.valuation.securities.toLocaleString()} 只股票 · ${status.datasets.valuation.files.toLocaleString()} 个文件`} />
           <DataSourceCard icon={BarChart3} title="实时快照" dataset={status.datasets.spot} detail={`${status.datasets.spot.securities.toLocaleString()} 只股票 · ${status.datasets.spot.snapshots.toLocaleString()} 份快照`} />
           <MinuteDataSourceCard dataset={status.datasets.minute1m} />
@@ -671,6 +681,29 @@ function DataSourceCard({ icon: Icon, title, dataset, detail }: { icon: typeof L
   const ready = dataset.status === 'ready' || dataset.status === 'available' || dataset.status === 'ok'
   const statusLabel = ready ? '数据可用' : dataset.status === 'missing' ? '数据缺失' : '需要检查'
   return <article className="product-card data-source-card"><div><i><Icon size={18} /></i><span className={`status-pill ${ready ? 'ready' : 'draft'}`}><i />{statusLabel}</span></div><h3>{title}</h3><p>{detail}</p><small>最新日期 {dataset.latestDate ?? '—'}</small></article>
+}
+
+function DailyDataSourceCard({ dataset }: { dataset: DataStatus['datasets']['daily'] }) {
+  const ready = dataset.status === 'ready' || dataset.status === 'available' || dataset.status === 'ok'
+  const running = dataset.status === 'running'
+  const incomplete = dataset.stale || dataset.complete === false || dataset.status === 'stale' || dataset.status === 'partial'
+  const statusLabel = running ? '正在更新' : incomplete ? '数据待补齐' : ready ? '数据可用' : dataset.status === 'missing' ? '数据缺失' : '需要检查'
+  const coverageDate = dataset.coverageDate ?? dataset.latestDate
+  const total = dataset.totalSecurities ?? dataset.securities
+  const covered = dataset.coveredSecurities ?? dataset.securities
+  const coverage = dataset.coveragePct == null
+    ? `${dataset.securities.toLocaleString()} 只股票 · ${dataset.files.toLocaleString()} 个文件`
+    : `完整覆盖 ${covered.toLocaleString()} / ${total.toLocaleString()} 只 · ${dataset.coveragePct.toFixed(1)}%`
+  const dateNote = dataset.expectedLatestDate && dataset.expectedLatestDate !== coverageDate
+    ? `完整日期 ${coverageDate ?? '—'} · 应更新至 ${dataset.expectedLatestDate}`
+    : `完整覆盖日期 ${coverageDate ?? '—'}`
+  return <article className="product-card data-source-card daily-data-card">
+    <div><i><LineChart size={18} /></i><span className={`status-pill ${(ready && !incomplete) || running ? 'ready' : 'draft'}`}><i />{statusLabel}</span></div>
+    <h3>前复权日线</h3>
+    <p>{coverage}</p>
+    {dataset.message ? <small className="daily-status-message">{dataset.message}</small> : null}
+    <small>{dateNote}{dataset.latestDate && dataset.latestDate !== coverageDate ? ` · 单票最晚 ${dataset.latestDate}` : ''}</small>
+  </article>
 }
 
 function MinuteDataSourceCard({ dataset }: { dataset: DataStatus['datasets']['minute1m'] }) {

@@ -3,6 +3,9 @@ import type {
   DataRefreshJob,
   DataStatus,
   ReplayState,
+  ReturnRankingDirection,
+  ReturnRankingMode,
+  ReturnRankingResponse,
   ReviewSummary,
   Security,
   StrategyDetail,
@@ -79,7 +82,7 @@ export function fetchDataStatus(): Promise<DataStatus | null> {
   return optionalRequest<DataStatus>('/api/data/status')
 }
 
-export function refreshData(dataset: 'spot', force = false): Promise<DataRefreshJob | null> {
+export function refreshData(dataset: 'spot' | 'daily', force = false): Promise<DataRefreshJob | null> {
   return optionalRequest<DataRefreshJob>('/api/data/refresh', { method: 'POST', body: JSON.stringify({ dataset, force }) })
 }
 
@@ -89,6 +92,39 @@ export function fetchDataRefreshJob(jobId: string): Promise<DataRefreshJob | nul
 
 export function fetchReviewSummary(): Promise<ReviewSummary> {
   return request<ReviewSummary>('/api/review/summary')
+}
+
+export function fetchReturnRankings(options: {
+  mode: ReturnRankingMode
+  direction: ReturnRankingDirection
+  startDate: string
+  endDate: string
+  window: number
+  limit: number
+  signal?: AbortSignal
+}): Promise<ReturnRankingResponse> {
+  // N 日榜只有一个共同截止点。startDate 仅为兼容仍要求该参数的接口，
+  // 真正的起始交易日由服务端按 endDate 和 window 统一解析。
+  const startDate = options.mode === 'rolling' ? options.endDate : options.startDate
+  const params = new URLSearchParams({
+    mode: options.mode,
+    direction: options.direction,
+    startDate,
+    endDate: options.endDate,
+    window: String(options.window),
+    limit: String(options.limit),
+  })
+  type RankingEnvelope = {
+    parameters: Pick<ReturnRankingResponse, 'mode' | 'direction' | 'startDate' | 'endDate' | 'effectiveStartDate' | 'effectiveEndDate' | 'window' | 'limit'>
+    coverage: ReturnRankingResponse['coverage']
+    items: ReturnRankingResponse['items']
+  }
+  return request<ReturnRankingResponse | RankingEnvelope>(`/api/rankings/returns?${params}`, { signal: options.signal })
+    .then((payload) => 'parameters' in payload ? {
+      ...payload.parameters,
+      coverage: payload.coverage,
+      items: payload.items,
+    } : payload)
 }
 
 // These endpoints belong to the strategy workspace. Keeping them optional lets the

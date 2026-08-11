@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import data, replay, review, strategies, training
+from app.api import data, rankings, replay, review, strategies, training
 from app.api.dependencies import AppServices
 from app.core.config import Settings
 from app.core.config import settings as default_settings
@@ -44,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(training.router)
     application.include_router(data.router)
     application.include_router(review.router)
+    application.include_router(rankings.router)
 
     frontend_dist = configured.frontend_dist
     if (frontend_dist / "assets").exists():

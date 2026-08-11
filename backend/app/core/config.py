@@ -19,6 +19,10 @@ class Settings:
     minute_sync_enabled: bool = False
     minute_sync_workers: int = 2
     minute_sync_request_interval: float = 2.0
+    daily_sync_enabled: bool = False
+    daily_sync_workers: int = 2
+    daily_sync_request_interval: float = 0.5
+    daily_sync_overlap_days: int = 180
 
 
 def _environment_bool(name: str, default: bool) -> bool:
@@ -75,6 +79,19 @@ def load_settings() -> Settings:
         minute_sync_request_interval=max(
             0.0,
             float(os.environ.get("STRATEGY_REPLAY_MINUTE_REQUEST_INTERVAL", "2.0")),
+        ),
+        daily_sync_enabled=_environment_bool("STRATEGY_REPLAY_DAILY_SYNC_ENABLED", True),
+        daily_sync_workers=max(
+            1,
+            min(4, int(os.environ.get("STRATEGY_REPLAY_DAILY_SYNC_WORKERS", "2"))),
+        ),
+        daily_sync_request_interval=max(
+            0.0,
+            float(os.environ.get("STRATEGY_REPLAY_DAILY_REQUEST_INTERVAL", "0.5")),
+        ),
+        daily_sync_overlap_days=max(
+            30,
+            int(os.environ.get("STRATEGY_REPLAY_DAILY_OVERLAP_DAYS", "180")),
         ),
     )
 

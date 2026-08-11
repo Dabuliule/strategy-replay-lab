@@ -55,14 +55,30 @@ class TrainingDecisionRequest(ApiModel):
 
 
 class DataRefreshRequest(ApiModel):
-    dataset: Literal["spot"] = "spot"
+    dataset: Literal["spot", "daily"] = "spot"
     force: bool = False
 
 
 # Response shapes intentionally live beside request models so the frontend has one contract source.
 DATA_STATUS_RESPONSE_EXAMPLE = {
     "datasets": {
-        "daily": {"status": "ready", "securities": 3083, "files": 9249, "latestDate": "2026-08-01"},
+        "daily": {
+            "status": "ready",
+            "securities": 3083,
+            "files": 12332,
+            "latestDate": "2026-08-07",
+            "expectedLatestDate": "2026-08-07",
+            "universeDate": "2026-08-07",
+            "universeStale": False,
+            "coverageDate": "2026-08-07",
+            "coveredSecurities": 3083,
+            "verifiedSecurities": 3083,
+            "totalSecurities": 3083,
+            "coveragePct": 100.0,
+            "complete": True,
+            "stale": False,
+            "message": "全市场日线已共同覆盖至 2026-08-07",
+        },
         "valuation": {
             "status": "ready",
             "securities": 3061,

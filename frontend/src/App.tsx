@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { fetchDataStatus, fetchStrategies } from './api'
 import ReplayWorkspace from './ReplayWorkspace'
+import ReturnRankingPage from './ReturnRankingPage'
 import {
   BacktestLab,
   Dashboard,
@@ -29,7 +30,7 @@ import {
 } from './WorkspacePages'
 import type { StrategySummary } from './types'
 
-export type PageKey = 'dashboard' | 'strategies' | 'backtest' | 'training' | 'replay' | 'review' | 'data' | 'settings'
+export type PageKey = 'dashboard' | 'ranking' | 'strategies' | 'backtest' | 'training' | 'replay' | 'review' | 'data' | 'settings'
 
 const NAV_ITEMS: Array<{
   key: PageKey
@@ -38,6 +39,7 @@ const NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard
 }> = [
   { key: 'dashboard', label: '总览', description: '研究工作台', icon: LayoutDashboard },
+  { key: 'ranking', label: '涨跌排名', description: '近期与区间榜单', icon: BarChart3 },
   { key: 'strategies', label: '策略中心', description: '规则与表现', icon: Target },
   { key: 'backtest', label: '回测实验室', description: '验证与对比', icon: FlaskConical },
   { key: 'training', label: '盲测训练', description: '训练决策能力', icon: BrainCircuit },
@@ -48,6 +50,7 @@ const NAV_ITEMS: Array<{
 
 const TITLES: Record<PageKey, { eyebrow: string; title: string; subtitle: string }> = {
   dashboard: { eyebrow: 'WORKSPACE', title: '研究总览', subtitle: '把策略验证、盲测训练和交易复盘放在同一条工作流里。' },
+  ranking: { eyebrow: 'MARKET RANKING', title: '涨跌排名', subtitle: '查看截至所选日期的近期涨跌幅，或比较完整区间表现。' },
   strategies: { eyebrow: 'STRATEGIES', title: '策略中心', subtitle: '管理策略规则，查看机械执行与人工筛选的差异。' },
   backtest: { eyebrow: 'BACKTEST', title: '回测实验室', subtitle: '按当时可见的数据运行回测，保存可重复的实验结果。' },
   training: { eyebrow: 'TRAINING', title: '盲测训练', subtitle: '隐藏未来走势，在真实历史信号上锁定你的判断。' },
@@ -169,6 +172,8 @@ export default function App() {
             <StrategyDetailPage strategyId={strategyId} summary={selectedStrategy} onBack={() => navigate('strategies')} onNavigate={(target) => { window.location.hash = `${target}?strategy=${strategyId}` }} />
           ) : page === 'dashboard' ? (
             <Dashboard strategies={strategies} loading={strategiesLoading} onNavigate={navigate} onOpenStrategy={openStrategy} />
+          ) : page === 'ranking' ? (
+            <ReturnRankingPage />
           ) : page === 'strategies' ? (
             <StrategyCenter strategies={strategies} loading={strategiesLoading} onOpenStrategy={openStrategy} onRefresh={reloadStrategies} />
           ) : page === 'backtest' ? (

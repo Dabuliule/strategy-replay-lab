@@ -219,14 +219,15 @@ def test_replay_and_trade_compatibility_accept_camel_case(client: TestClient) ->
     assert state["positions"][0]["quantity"] == 100
 
 
-def test_data_status_parses_last_daily_filename_date_and_keeps_audit_counts(
+def test_data_status_reads_real_daily_content_date_and_keeps_audit_counts(
     client: TestClient,
 ) -> None:
     assert DataService._date_from_name("000001_20060801_20260801.parquet") == "2026-08-01"
     status = client.get("/api/data/status")
     assert status.status_code == 200
     payload = status.json()
-    assert payload["datasets"]["daily"]["latestDate"] == "2026-08-01"
+    assert payload["datasets"]["daily"]["latestDate"] == "2025-01-31"
+    assert payload["datasets"]["daily"]["stale"] is True
     assert payload["datasets"]["minute1m"]["status"] == "disabled"
     assert payload["journal"]["totalTrades"] >= payload["journal"]["trades"]
 

@@ -119,6 +119,54 @@ export type ReplayState = {
 
 export type Security = { symbol: string; name: string | null }
 
+export type ReturnRankingMode = 'rolling' | 'range'
+
+export type ReturnRankingDirection = 'gainers' | 'losers'
+
+export type ReturnRankingItem = {
+  rank: number
+  symbol: string
+  name: string | null
+  startDate: string
+  endDate: string
+  startClose: number
+  endClose: number
+  returnPct: number
+  tradingDays: number
+  amplitudePct: number
+  highReturnPct: number
+  lowReturnPct: number
+}
+
+export type ReturnRankingResponse = {
+  mode: ReturnRankingMode
+  direction: ReturnRankingDirection
+  startDate: string
+  endDate: string
+  effectiveStartDate?: string | null
+  effectiveEndDate?: string | null
+  window: number | null
+  limit: number
+  coverage: {
+    eligibleSecurities: number
+    evaluatedSecurities: number
+    excludedSecurities: number
+    insufficientDataSecurities: number
+    candidateSegments: number
+    earliestDate: string | null
+    latestDate: string | null
+    marketSessionCount?: number | null
+    coverageDate?: string | null
+    latestCompleteDate?: string | null
+    coveragePct?: number | null
+    complete?: boolean
+    stale?: boolean
+    isStale?: boolean
+    message?: string | null
+  }
+  items: ReturnRankingItem[]
+}
+
 export type StrategyStatus = 'ready' | 'draft' | 'archived'
 
 export type StrategySummary = {
@@ -256,7 +304,29 @@ export type ReviewSummary = {
 
 export type DataStatus = {
   datasets: {
-    daily: { status: string; securities: number; files: number; latestDate: string | null }
+    daily: {
+      status: string
+      securities: number
+      files: number
+      latestDate: string | null
+      expectedLatestDate?: string | null
+      universeDate?: string | null
+      universeStale?: boolean
+      coverageDate?: string | null
+      coveredSecurities?: number
+      totalSecurities?: number
+      coveragePct?: number | null
+      complete?: boolean
+      stale?: boolean
+      message?: string | null
+      runId?: string | null
+      processedSymbols?: number
+      succeededSymbols?: number
+      failedSymbols?: number
+      ambiguousSymbols?: number
+      failureSamples?: Array<{ symbol: string; error: string }>
+      nextRunAt?: string | null
+    }
     valuation: { status: string; securities: number; files: number; latestDate: string | null }
     spot: { status: string; snapshots: number; securities: number; latestDate: string | null }
     minute1m: {
